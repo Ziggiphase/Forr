@@ -9,7 +9,7 @@ async def send_verification_email(to_email: str, token: str):
     subject = "Verify your account for Forr"
     # Construct a verification link. In a real app, this should be the frontend URL.
     # We will use the frontend URL since the user will click it and it will call our API or handle it in the frontend.
-    verify_url = f"http://localhost:3000/verify-email?token={token}"
+    verify_url = f"{settings.FRONTEND_URL.rstrip('/')}/verify-email?token={token}"
     
     body = f"""
     Welcome to Forr!
