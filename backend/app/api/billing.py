@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import func
+from sqlalchemy import func, update
 from uuid import UUID
 import json
 import logging
@@ -14,6 +14,7 @@ from app.database import get_db
 from app.models.business import Business
 from app.models.subscription import Subscription
 from app.models.conversation import Conversation
+from app.models.payment import Payment
 from app.api.deps import get_current_active_user
 from app.models.user import User
 from app.services.paystack import initialize_transaction
@@ -129,8 +130,8 @@ async def paystack_webhook(request: Request, db: AsyncSession = Depends(get_db))
     event = payload.get("event")
     
     if event == "charge.success":
-        data = payload.get("data", {})
-        metadata = data.get("metadata", {})
+        data = payload.get("data") or {}
+        metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
         if metadata.get("type") == "subscription_upgrade":
             business_id = metadata.get("business_id")
             new_plan = metadata.get("plan")
@@ -153,8 +154,38 @@ async def paystack_webhook(request: Request, db: AsyncSession = Depends(get_db))
                 now = datetime.now(timezone.utc)
                 business.subscription.current_period_start = now
                 business.subscription.current_period_end = now + timedelta(days=30)
-                
+                business.limit_notified_at = None
+
+                # Resume the AI for conversations that were paused at the limit.
+                await db.execute(
+                    update(Conversation)
+                    .where(Conversation.business_id == business.id, Conversation.status == "limit_reached")
+                    .values(status="ai_handling")
+                )
+
                 await db.commit()
                 logger.info(f"Business {business_id} successfully upgraded to {new_plan}")
-                
+        else:
+            # A customer paying a business through an AI checkout link.
+            await _record_customer_payment(db, data)
+
     return {"status": "ok"}
+
+
+async def _record_customer_payment(db: AsyncSession, data: dict) -> None:
+    reference = data.get("reference")
+    if not reference:
+        return
+    result = await db.execute(select(Payment).where(Payment.paystack_reference == reference))
+    payment = result.scalar_one_or_none()
+    if payment is None:
+        logger.warning(f"Paystack charge.success for unknown reference {reference}")
+        return
+    if payment.status == "success":
+        return  # Paystack can send the same event more than once.
+    if data.get("amount", 0) < payment.amount:
+        logger.warning(f"Payment {reference} paid {data.get('amount')} kobo, expected {payment.amount}; leaving it pending")
+        return
+    payment.status = "success"
+    await db.commit()
+    logger.info(f"Customer payment {reference} confirmed")
