@@ -22,8 +22,12 @@ class BusinessRead(BusinessBase):
     is_whatsapp_connected: bool = False
     agent_knowledge: dict = Field(default_factory=dict)
     agent_tone: Optional[str] = None
+    agent_enabled: bool = True
     created_at: datetime
     updated_at: datetime
+
+class BusinessAgentModeUpdate(BaseModel):
+    agent_enabled: bool
 
 class BusinessAgentConfigUpdate(BaseModel):
     agent_knowledge: dict

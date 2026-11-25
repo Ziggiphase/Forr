@@ -48,6 +48,7 @@ export default function BusinessDashboardPage() {
   });
   const [agentTone, setAgentTone] = useState("");
   const [agentConfigLoading, setAgentConfigLoading] = useState(false);
+  const [agentModeSaving, setAgentModeSaving] = useState(false);
 
   // Payments State
   const [banks, setBanks] = useState<any[]>([]);
@@ -151,6 +152,24 @@ export default function BusinessDashboardPage() {
   useEffect(() => {
     fetchBusinessAndProducts();
   }, [id]);
+
+  const handleToggleAgentMode = async () => {
+    if (!business) return;
+    setAgentModeSaving(true);
+    try {
+      const res = await fetch(`/api/v1/businesses/${id}/agent-mode`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${Cookies.get("access_token")}` },
+        body: JSON.stringify({ agent_enabled: !business.agent_enabled })
+      });
+      if (!res.ok) throw new Error("Failed to update Agent Mode");
+      setBusiness(await res.json());
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setAgentModeSaving(false);
+    }
+  };
 
   const handleSaveAgentConfig = async () => {
     setAgentConfigLoading(true);
@@ -524,7 +543,7 @@ export default function BusinessDashboardPage() {
               {uploadStep === 1 && (
                 <form onSubmit={handleFileUpload}>
                   <p>Upload your CSV, Excel, PDF, or DOCX file containing your products.</p>
-                  <input type="file" accept=".csv, .xlsx, .xls, .pdf, .docx" onChange={e => setUploadFile(e.target.files?.[0] || null)} required style={{ marginBottom: "20px" }} />
+                  <input type="file" accept=".csv, .xlsx, .pdf, .docx" onChange={e => setUploadFile(e.target.files?.[0] || null)} required style={{ marginBottom: "20px" }} />
                   <br />
                   <button disabled={uploadLoading} type="submit" style={{ padding: "10px 20px", background: "blue", color: "white", border: "none", borderRadius: "4px", cursor: "pointer" }}>
                     {uploadLoading ? "Parsing..." : "Next: Map Columns"}
@@ -820,7 +839,25 @@ export default function BusinessDashboardPage() {
             </p>
 
             <div style={{ maxWidth: "600px", display: "flex", flexDirection: "column", gap: "20px" }}>
-              
+
+              <div style={{ border: "1px solid #ddd", padding: "20px", borderRadius: "8px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "20px" }}>
+                <div>
+                  <h3 style={{ marginTop: 0, marginBottom: "5px" }}>Agent Mode: {business?.agent_enabled === false ? "Off" : "On"}</h3>
+                  <p style={{ fontSize: "14px", color: "gray", margin: 0 }}>
+                    {business?.agent_enabled === false
+                      ? "The AI is not replying. New messages go to your Inbox as \"Needs You\"."
+                      : "The AI replies to customers automatically. Turn it off to answer everything yourself."}
+                  </p>
+                </div>
+                <button
+                  onClick={handleToggleAgentMode}
+                  disabled={agentModeSaving || !business}
+                  style={{ background: business?.agent_enabled === false ? "black" : "white", color: business?.agent_enabled === false ? "white" : "black", padding: "10px 16px", border: "1px solid black", borderRadius: "4px", cursor: "pointer", fontWeight: "bold", whiteSpace: "nowrap" }}
+                >
+                  {agentModeSaving ? "Saving..." : business?.agent_enabled === false ? "Turn On" : "Turn Off"}
+                </button>
+              </div>
+
               <div style={{ border: "1px solid #ddd", padding: "20px", borderRadius: "8px" }}>
                 <h3 style={{ marginTop: 0 }}>Business Facts</h3>
                 <p style={{ fontSize: "14px", color: "gray" }}>Fill in the facts customers ask about most.</p>

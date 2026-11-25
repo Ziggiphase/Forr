@@ -1,41 +1,79 @@
 import logging
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy import update
-from uuid import UUID
 from datetime import datetime, timezone
-import asyncio
+from uuid import UUID
+
+from sqlalchemy.future import select
 
 from app.database import async_session
+from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.services.agent import generate_agent_response
 
 logger = logging.getLogger(__name__)
 
+# How many earlier messages the agent sees, so it can follow the conversation.
+HISTORY_LIMIT = 20
+
+FEEDBACK_PROMPT = "Was this helpful? Reply with 👍 or 👎"
+FEEDBACK_THANKS = "Thank you for your feedback!"
+FEEDBACK_SORRY = "We're sorry to hear that. A human will review this conversation."
+ESCALATION_HOLDING = "Thanks for your patience. I've passed this to the team, and someone will reply here shortly."
+
+_THUMBS_UP = {"👍", "+1", "yes", "helpful", "good"}
+_THUMBS_DOWN = {"👎", "-1", "no", "not helpful", "bad"}
+
+
+def parse_feedback(text: str) -> str | None:
+    """'up' / 'down' if the customer is answering the 👍/👎 prompt, otherwise None."""
+    cleaned = text.strip().lower()
+    if cleaned in _THUMBS_UP:
+        return "up"
+    if cleaned in _THUMBS_DOWN:
+        return "down"
+    return None
+
+
+def build_history(messages: list) -> list[dict]:
+    """Turn stored messages (oldest first) into the chat format the model expects.
+    Replies from the AI and from the owner both speak for the business."""
+    history = []
+    for m in messages:
+        role = "user" if m.sender_type == "customer" else "assistant"
+        if m.content:
+            history.append({"role": role, "content": m.content})
+    return history
+
+
 async def process_incoming_message(
     business_id: UUID,
     channel: str,
     customer_identifier: str,
     customer_name: str | None,
-    content: str
+    content: str,
 ) -> str | None:
     """
-    Processes an incoming message, saves it to the DB, and generates an AI response if applicable.
-    Returns the AI response string, or None if the AI is not handling this conversation.
+    Saves an incoming customer message and, if the AI is handling the conversation,
+    generates and saves its reply.
+    Returns the reply to send to the customer, or None if nothing should be sent.
     """
     async with async_session() as session:
-        # 1. Find or create the conversation
-        query = select(Conversation).where(
-            Conversation.business_id == business_id,
-            Conversation.channel == channel,
-            Conversation.customer_identifier == customer_identifier
+        business = await session.get(Business, business_id)
+        if business is None:
+            logger.error(f"Incoming message for unknown business {business_id}")
+            return None
+
+        # 1. Find or create the conversation (one per channel + customer)
+        result = await session.execute(
+            select(Conversation).where(
+                Conversation.business_id == business_id,
+                Conversation.channel == channel,
+                Conversation.customer_identifier == customer_identifier,
+            )
         )
-        result = await session.execute(query)
         conversation = result.scalar_one_or_none()
-        
         now = datetime.now(timezone.utc)
-        
+
         if not conversation:
             conversation = Conversation(
                 business_id=business_id,
@@ -44,91 +82,94 @@ async def process_incoming_message(
                 customer_name=customer_name,
                 status="ai_handling",
                 last_activity_at=now,
-                is_unread=True
+                is_unread=True,
             )
             session.add(conversation)
             await session.commit()
             await session.refresh(conversation)
-        
-        # 0. Check for feedback if pending
-        if conversation.status == "resolved_pending_feedback":
-            user_msg_clean = content.strip().lower()
-            if user_msg_clean in ["👍", "+1", "yes", "helpful", "good"]:
-                conversation.satisfaction = "up"
-                conversation.status = "ai_handling"
-                await session.commit()
-                return "Thank you for your feedback!"
-            elif user_msg_clean in ["👎", "-1", "no", "not helpful", "bad"]:
-                conversation.satisfaction = "down"
-                conversation.status = "ai_handling"
-                await session.commit()
-                return "We're sorry to hear that. A human will review this conversation."
-                
-        # 1. Update Customer info if changed
+
         if customer_name and conversation.customer_name != customer_name:
             conversation.customer_name = customer_name
-            
-        # 2. Save incoming message
-        now = datetime.now(timezone.utc)
-        incoming_message = Message(
-            conversation_id=conversation.id,
-            sender_type="customer",
-            content=content,
-            created_at=now
+
+        # Earlier messages, fetched before saving the new one, for the agent's context.
+        history_result = await session.execute(
+            select(Message)
+            .where(Message.conversation_id == conversation.id)
+            .order_by(Message.created_at.desc())
+            .limit(HISTORY_LIMIT)
         )
-        session.add(incoming_message)
-        
+        history = build_history(list(reversed(history_result.scalars().all())))
+
+        # 2. Always save what the customer said, so the Inbox shows everything.
+        session.add(Message(conversation_id=conversation.id, sender_type="customer", content=content, created_at=now))
         conversation.last_activity_at = now
         conversation.is_unread = True
         await session.commit()
-        
-        # 3. Generate AI response if handled by AI
-        if conversation.status == "ai_handling":
-            # Pass to AI Agent
-            try:
-                ai_response, should_escalate, is_resolved, limit_reached, total_tokens = await generate_agent_response(business_id, content, conversation.id, conversation.customer_identifier)
-            except Exception as e:
-                logger.error(f"Error generating AI response for business {business_id}: {e}")
-                ai_response = "Sorry, I am currently unavailable."
-                should_escalate = False
-                is_resolved = False
-                limit_reached = False
-                total_tokens = 0
-            
-            if limit_reached:
-                conversation.status = "limit_reached"
-                await session.commit()
-                # We can still send the fallback message to the customer
-                
-            elif should_escalate:
-                conversation.status = "needs_human"
-                await session.commit()
-                return None
-            
-            # 4. Save AI response
-            if ai_response or is_resolved:
-                final_response = ai_response or ""
-                if is_resolved:
-                    conversation.status = "resolved_pending_feedback"
-                    final_response += ("\n\nWas this helpful? Reply with 👍 or 👎" if final_response else "Was this helpful? Reply with 👍 or 👎")
-                    
-                now_ai = datetime.now(timezone.utc)
-                response_time_ms = int((now_ai - now).total_seconds() * 1000)
-                
-                outgoing_message = Message(
+
+        def save_reply(text: str, tokens: int = 0) -> str:
+            reply_time = datetime.now(timezone.utc)
+            session.add(
+                Message(
                     conversation_id=conversation.id,
                     sender_type="ai",
-                    content=final_response.strip(),
-                    created_at=now_ai,
-                    response_time_ms=response_time_ms,
-                    tokens_used=total_tokens
+                    content=text,
+                    created_at=reply_time,
+                    response_time_ms=int((reply_time - now).total_seconds() * 1000),
+                    tokens_used=tokens,
                 )
-                session.add(outgoing_message)
-                
-                conversation.last_activity_at = now_ai
+            )
+            conversation.last_activity_at = reply_time
+            return text
+
+        # 3. Answering the 👍/👎 prompt? Record it. Anything else is a new question.
+        if conversation.status == "resolved_pending_feedback":
+            feedback = parse_feedback(content)
+            conversation.status = "ai_handling"
+            if feedback:
+                conversation.satisfaction = feedback
+                reply = save_reply(FEEDBACK_THANKS if feedback == "up" else FEEDBACK_SORRY)
                 await session.commit()
-                
-                return final_response.strip()
-            
-        # If manual or needs_human, we don't generate an AI response automatically.
-        return None
+                return reply
+
+        # 4. Agent Mode switched off for the whole business: hand over to the owner.
+        if conversation.status == "ai_handling" and not business.agent_enabled:
+            conversation.status = "needs_human"
+            await session.commit()
+            return None
+
+        if conversation.status != "ai_handling":
+            # manual, needs_human or limit_reached: the owner answers, not the AI.
+            await session.commit()
+            return None
+
+        # 5. Ask the AI
+        try:
+            ai_response, should_escalate, is_resolved, limit_reached, total_tokens = await generate_agent_response(
+                business_id, content, conversation.id, conversation.customer_identifier, history=history
+            )
+        except Exception as e:
+            logger.error(f"Error generating AI response for business {business_id}: {e}")
+            ai_response, should_escalate, is_resolved, limit_reached, total_tokens = (
+                "Sorry, I am currently unavailable.", False, False, False, 0
+            )
+
+        if limit_reached:
+            conversation.status = "limit_reached"
+        elif should_escalate:
+            # Flag it for the owner, and tell the customer someone is coming instead of going silent.
+            conversation.status = "needs_human"
+            reply = save_reply(ESCALATION_HOLDING, total_tokens)
+            await session.commit()
+            return reply
+
+        if is_resolved:
+            conversation.status = "resolved_pending_feedback"
+            ai_response = f"{ai_response}\n\n{FEEDBACK_PROMPT}" if ai_response else FEEDBACK_PROMPT
+
+        if not ai_response:
+            await session.commit()
+            return None
+
+        reply = save_reply(ai_response.strip(), total_tokens)
+        await session.commit()
+        return reply

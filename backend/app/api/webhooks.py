@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from uuid import UUID
 import logging
+from xml.sax.saxutils import escape
 
 from app.database import get_db
 from app.models.business import Business
@@ -78,6 +79,6 @@ async def twilio_whatsapp_webhook(
     # Twilio expects a 200 OK response with TwiML.
     twiml_response = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-    <Message>{reply_text}</Message>
+    <Message>{escape(reply_text)}</Message>
 </Response>"""
     return Response(content=twiml_response, media_type="application/xml")

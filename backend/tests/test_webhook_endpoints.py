@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.core.encryption import encrypt_token
 from app.core.webhook_security import compute_twilio_signature
 from app.database import get_db
@@ -86,10 +87,20 @@ def test_twilio_webhook_rejects_unsigned_request(whatsapp_business):
     assert res.status_code == 403
 
 
-def test_twilio_webhook_accepts_genuine_request(whatsapp_business):
+def test_twilio_webhook_accepts_genuine_request(whatsapp_business, monkeypatch):
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://forr-test.example")
     params = {"From": "whatsapp:+234800", "Body": "hi"}
-    # TestClient calls http://testserver/...; Twilio would have signed that same URL.
-    signature = compute_twilio_signature(f"http://testserver{WEBHOOK_PATH}", params, AUTH_TOKEN)
+    # Twilio signs the public URL it called, not the local one the app sees.
+    signature = compute_twilio_signature(f"https://forr-test.example{WEBHOOK_PATH}", params, AUTH_TOKEN)
     res = client.post(WEBHOOK_PATH, data=params, headers={"x-twilio-signature": signature})
     assert res.status_code == 200
-    assert "<Message>" in res.text
+    # Characters like & and < must be escaped, or Twilio can't read the reply.
+    assert "<Message>Hello from Forr &amp; friends &lt;3</Message>" in res.text
+
+
+def test_twilio_signature_for_a_different_url_is_rejected(whatsapp_business, monkeypatch):
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://forr-test.example")
+    params = {"From": "whatsapp:+234800", "Body": "hi"}
+    signature = compute_twilio_signature(f"https://attacker.example{WEBHOOK_PATH}", params, AUTH_TOKEN)
+    res = client.post(WEBHOOK_PATH, data=params, headers={"x-twilio-signature": signature})
+    assert res.status_code == 403

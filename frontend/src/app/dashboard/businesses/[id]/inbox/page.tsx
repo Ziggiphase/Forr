@@ -258,7 +258,7 @@ export default function InboxPage() {
                     <span className="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-[10px] uppercase tracking-wider">
                       {conv.status === 'limit_reached' ? (
                         <Link href={`/dashboard/billing`} style={{ color: "red", fontWeight: "bold", textDecoration: "none" }}>Paused — Limit Reached</Link>
-                      ) : conv.status === 'ai_handling' ? 'AI Handled' : conv.status === 'needs_human' ? 'Needs You' : 'Manual'}
+                      ) : conv.status === 'ai_handling' ? 'AI Handled' : conv.status === 'needs_human' ? 'Needs You' : conv.status === 'resolved_pending_feedback' ? 'Awaiting Feedback' : 'Manual'}
                     </span>
                     <span className={`px-2 py-0.5 rounded-full font-label-sm text-[10px] uppercase tracking-wider ${conv.channel === 'whatsapp' ? 'bg-[#dcf8c6] text-[#075e54]' : 'bg-[#e1f5fe] text-[#0277bd]'}`}>
                       {conv.channel}
@@ -295,7 +295,7 @@ export default function InboxPage() {
                       <span className={`w-2 h-2 rounded-full ${activeConversation.status === 'ai_handling' ? 'bg-primary' : activeConversation.status === 'limit_reached' ? 'bg-red-500' : 'bg-on-surface-variant'} inline-block`}></span> 
                       {activeConversation.status === 'limit_reached' ? (
                         <Link href={`/dashboard/billing`} style={{ color: "red", fontWeight: "bold", textDecoration: "none" }}>Paused — Limit Reached</Link>
-                      ) : activeConversation.status === 'ai_handling' ? 'AI Agent Active' : activeConversation.status === 'needs_human' ? 'Needs You' : 'Manual Mode'} on {activeConversation.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram'}
+                      ) : activeConversation.status === 'ai_handling' ? 'AI Agent Active' : activeConversation.status === 'needs_human' ? 'Needs You' : activeConversation.status === 'resolved_pending_feedback' ? 'Awaiting Feedback' : 'Manual Mode'} on {activeConversation.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram'}
                     </p>
                 </div>
               </div>

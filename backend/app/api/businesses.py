@@ -8,7 +8,7 @@ from app.database import get_db
 from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.business import Business
-from app.schemas.business import BusinessCreate, BusinessRead, BusinessAgentConfigUpdate
+from app.schemas.business import BusinessCreate, BusinessRead, BusinessAgentConfigUpdate, BusinessAgentModeUpdate
 
 router = APIRouter()
 
@@ -28,6 +28,25 @@ async def update_agent_config(
         
     business.agent_knowledge = payload.agent_knowledge
     business.agent_tone = payload.agent_tone
+    await db.commit()
+    await db.refresh(business)
+    return business
+
+@router.put("/{business_id}/agent-mode", response_model=BusinessRead)
+async def update_agent_mode(
+    business_id: UUID,
+    payload: BusinessAgentModeUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Business-wide Agent Mode switch. Off = the AI stops replying and new messages go to the owner."""
+    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
+    result = await db.execute(query)
+    business = result.scalar_one_or_none()
+    if not business:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
+
+    business.agent_enabled = payload.agent_enabled
     await db.commit()
     await db.refresh(business)
     return business

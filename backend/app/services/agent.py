@@ -18,9 +18,10 @@ from app.services.paystack import initialize_transaction
 
 logger = logging.getLogger(__name__)
 
-async def generate_agent_response(business_id: str, incoming_message: str, conversation_id: str = None, customer_identifier: str = None) -> tuple[str | None, bool, bool, bool, int]:
+async def generate_agent_response(business_id: str, incoming_message: str, conversation_id: str = None, customer_identifier: str = None, history: list[dict] | None = None) -> tuple[str | None, bool, bool, bool, int]:
     """
     Generates an AI response based on the business's catalogue and knowledge base.
+    `history` is the earlier conversation, oldest first, as [{"role": "user"|"assistant", "content": ...}].
     Returns a tuple (response_text, should_escalate, is_resolved, limit_reached, total_tokens).
     """
     # Fetch business and products
@@ -63,7 +64,10 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
             from app.models.notification import Notification
             owner_res = await db.execute(select(User).where(User.id == business.owner_id))
             owner = owner_res.scalar_one_or_none()
-            if owner:
+            # Tell the owner once per billing period, not again for every new conversation.
+            already_notified = business.limit_notified_at is not None and business.limit_notified_at >= period_start
+            if owner and not already_notified:
+                business.limit_notified_at = now
                 await send_email(owner.email, "Forr: Conversation Limit Reached", "Your business has reached its monthly conversation limit. Please upgrade your plan in the Billing dashboard to resume the AI agent.")
                 
                 # Create in-app notification
@@ -190,6 +194,7 @@ TONE: {tone}
         "model": model,
         "messages": [
             {"role": "system", "content": system_prompt},
+            *(history or []),
             {"role": "user", "content": incoming_message}
         ],
         "tools": tools,
@@ -209,18 +214,7 @@ TONE: {tone}
             data = res.json()
             if res.status_code != 200:
                 logger.error(f"Groq API Error: {data}")
-                if "does not exist" in str(data):
-                    logger.warning(f"Model {model} failed. Falling back to llama3-8b-8192 for testing.")
-                    payload["model"] = "llama3-8b-8192"
-                    res = await client.post(
-                        "https://api.groq.com/openai/v1/chat/completions",
-                        headers={"Authorization": f"Bearer {api_key}"},
-                        json=payload,
-                        timeout=30.0
-                    )
-                    data = res.json()
-                else:
-                    return ("Sorry, I am having trouble connecting to my brain right now.", False, False, False, 0)
+                return ("Sorry, I am having trouble connecting to my brain right now.", False, False, False, 0)
 
             total_tokens = 0
             if "usage" in data:
