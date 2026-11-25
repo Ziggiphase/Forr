@@ -3,7 +3,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import func
 from uuid import UUID
+import json
 import logging
+import os
 from sqlalchemy.orm import selectinload
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel
@@ -15,6 +17,7 @@ from app.models.conversation import Conversation
 from app.api.deps import get_current_active_user
 from app.models.user import User
 from app.services.paystack import initialize_transaction
+from app.core.webhook_security import verify_paystack_signature
 
 logger = logging.getLogger(__name__)
 
@@ -111,7 +114,18 @@ async def upgrade_plan(
 
 @router.post("/webhooks/paystack")
 async def paystack_webhook(request: Request, db: AsyncSession = Depends(get_db)):
-    payload = await request.json()
+    # Verify the request really came from Paystack before trusting anything in it.
+    # Without this, anyone could POST a fake "charge.success" and upgrade a business for free.
+    raw_body = await request.body()
+    if not verify_paystack_signature(
+        raw_body,
+        request.headers.get("x-paystack-signature"),
+        os.getenv("PAYSTACK_SECRET_KEY"),
+    ):
+        logger.warning("Rejected Paystack webhook with a missing or invalid signature")
+        raise HTTPException(status_code=401, detail="Invalid signature")
+
+    payload = json.loads(raw_body)
     event = payload.get("event")
     
     if event == "charge.success":
@@ -120,6 +134,11 @@ async def paystack_webhook(request: Request, db: AsyncSession = Depends(get_db))
         if metadata.get("type") == "subscription_upgrade":
             business_id = metadata.get("business_id")
             new_plan = metadata.get("plan")
+
+            # Defence in depth: the amount actually paid must cover the plan's price.
+            if new_plan not in TIERS or data.get("amount", 0) < TIERS[new_plan]["price_ngn"] * 100:
+                logger.warning(f"Ignoring subscription payment with unexpected plan/amount: {new_plan}, {data.get('amount')}")
+                return {"status": "ignored"}
             
             biz_query = select(Business).options(selectinload(Business.subscription)).where(Business.id == business_id)
             result = await db.execute(biz_query)

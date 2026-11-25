@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 
 from app.database import async_session
 from app.models.business import Business
+from app.services.checkout import CheckoutError, build_ref_map, format_naira, order_total_kobo, price_order, product_ref
 from app.models.product import Product
 from app.models.subscription import Subscription
 from app.models.conversation import Conversation
@@ -81,8 +82,8 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
     if not products:
         catalogue_text += "No active products available at the moment.\n"
     else:
-        for p in products:
-            catalogue_text += f"- {p.name} | Category: {p.category} | Price: NGN {p.price} | Stock: {p.quantity} | Desc: {p.description or 'None'}\n"
+        for i, p in enumerate(products):
+            catalogue_text += f"- [{product_ref(i)}] {p.name} | Category: {p.category} | Price: NGN {p.price} | Stock: {p.quantity} | Desc: {p.description or 'None'}\n"
 
     # Construct the knowledge context
     kb = business.agent_knowledge or {}
@@ -106,8 +107,9 @@ STRICT BOUNDARIES:
 - If a product is out of stock (Stock: 0), inform the customer.
 
 CHECKOUT:
-- If the customer explicitly confirms they want to buy a product, use the `generate_payment_link` tool.
-- Pass the exact price in NGN from the catalog to the tool (as an integer).
+- If the customer explicitly confirms they want to buy, use the `generate_payment_link` tool.
+- Pass each product's reference from the catalogue (e.g. P1) and the quantity. Do NOT pass prices: the total is calculated automatically from the catalogue.
+- Prices are fixed. Never agree to a discount or a different price.
 
 FEEDBACK/RESOLUTION:
 - When the conversation seems fully resolved (e.g., the customer says 'thanks', 'goodbye', or has no more questions), you MUST call the `mark_resolved` tool instead of saying goodbye. Do not use this tool until the issue is fully addressed.
@@ -162,16 +164,24 @@ TONE: {tone}
             "type": "function",
             "function": {
                 "name": "generate_payment_link",
-                "description": "Generates a checkout link for the customer to pay for their order via Paystack.",
+                "description": "Generates a Paystack checkout link for the products the customer has confirmed they want to buy. The total is calculated from the catalogue.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "amount_ngn": {
-                            "type": "integer",
-                            "description": "The total amount to charge in NGN."
+                        "items": {
+                            "type": "array",
+                            "description": "The products being bought.",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "ref": {"type": "string", "description": "The product's catalogue reference, e.g. P1."},
+                                    "quantity": {"type": "integer", "description": "How many the customer wants (at least 1)."}
+                                },
+                                "required": ["ref", "quantity"]
+                            }
                         }
                     },
-                    "required": ["amount_ngn"]
+                    "required": ["items"]
                 }
             }
         })
@@ -236,19 +246,26 @@ TONE: {tone}
                         return (None, False, True, False, total_tokens)
                     elif tool_call["function"]["name"] == "generate_payment_link":
                         # Generate the link using Paystack
-                        args = json.loads(tool_call["function"]["arguments"])
-                        amount = args.get("amount_ngn", 0)
-                        
-                        if amount > 0 and business.paystack_subaccount_code:
-                            # 1 NGN = 100 kobo
-                            amount_kobo = amount * 100
+                        args = json.loads(tool_call["function"]["arguments"] or "{}")
+                        try:
+                            order_lines = price_order(args.get("items", []), build_ref_map(products))
+                        except CheckoutError as e:
+                            logger.warning(f"Could not price AI checkout request {args}: {e}")
+                            return ("Sorry, I couldn't put that order together. Could you confirm which product and how many you'd like?", False, False, False, total_tokens)
+                        amount_kobo = order_total_kobo(order_lines)
+                        if business.paystack_subaccount_code:
                             # generate dummy email if needed
                             cust_email = f"customer_{customer_identifier or 'unknown'}@forrcustomers.test"
                             
                             paystack_res = await initialize_transaction(
                                 email=cust_email,
                                 amount=amount_kobo,
-                                metadata={"conversation_id": str(conversation_id), "business_id": str(business_id)},
+                                metadata={
+                                    "type": "customer_checkout",
+                                    "conversation_id": str(conversation_id),
+                                    "business_id": str(business_id),
+                                    "items": [{"product_id": l.product_id, "quantity": l.quantity, "unit_price_kobo": l.unit_price_kobo} for l in order_lines],
+                                },
                                 subaccount=business.paystack_subaccount_code
                             )
                             
@@ -269,7 +286,8 @@ TONE: {tone}
                                     db.add(payment)
                                     await db.commit()
                                 
-                                response_text = f"Here is your secure checkout link to pay NGN {amount}: {checkout_url}\nFunds are settled securely via Paystack."
+                                summary = "\n".join(f"{l.quantity} x {l.name}: {format_naira(l.total_kobo)}" for l in order_lines)
+                                response_text = f"{summary}\nTotal: {format_naira(amount_kobo)}\n\nHere is your secure checkout link: {checkout_url}\nFunds are settled securely via Paystack."
                                 return (response_text, False, False, False, total_tokens)
                             else:
                                 return ("Sorry, I was unable to generate a payment link at this time.", False, False, False, total_tokens)

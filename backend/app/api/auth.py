@@ -2,12 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-import uuid
 
 from app.database import get_db
 from app.models.user import User
 from app.schemas.user import UserCreate, UserRead, Token
-from app.core.security import get_password_hash, verify_password, create_access_token
+from app.core.security import (
+    create_access_token,
+    create_email_verification_token,
+    decode_email_verification_token,
+    get_password_hash,
+    verify_password,
+)
 from app.core.email import send_verification_email
 
 router = APIRouter()
@@ -37,18 +42,17 @@ async def signup(user_in: UserCreate, db: AsyncSession = Depends(get_db)):
     await db.commit()
     await db.refresh(new_user)
 
-    # We use a simple token for email verification. In production, this should be signed/encrypted.
-    verify_token = str(new_user.id)
+    # Signed, expiring token: the link can't be forged from the user's ID and stops working after 24h.
+    verify_token = create_email_verification_token(new_user.id)
     await send_verification_email(new_user.email, verify_token)
     
     return new_user
 
 @router.get("/verify-email")
 async def verify_email(token: str, db: AsyncSession = Depends(get_db)):
-    try:
-        user_id = uuid.UUID(token)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid verification token")
+    user_id = decode_email_verification_token(token)
+    if user_id is None:
+        raise HTTPException(status_code=400, detail="Invalid or expired verification link")
     
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalars().first()

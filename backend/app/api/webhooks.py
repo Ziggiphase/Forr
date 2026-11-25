@@ -6,7 +6,9 @@ import logging
 
 from app.database import get_db
 from app.models.business import Business
-from app.services.agent import generate_agent_response
+from app.config import settings
+from app.core.encryption import decrypt_token
+from app.core.webhook_security import public_request_url, verify_twilio_signature
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.WARNING)
@@ -28,13 +30,22 @@ async def twilio_whatsapp_webhook(
 
     # Parse incoming Twilio form data
     form_data = await request.form()
-    
+    params = {key: str(value) for key, value in form_data.items()}
+
+    # Verify the request really came from Twilio. Twilio signs the public URL it called
+    # (e.g. your https ngrok domain), not the localhost URL this app sees, so rebuild that.
+    signed_url = public_request_url(request, settings.PUBLIC_BASE_URL)
+    if not verify_twilio_signature(
+        signed_url,
+        params,
+        request.headers.get("x-twilio-signature"),
+        decrypt_token(business.encrypted_twilio_auth_token),
+    ):
+        logger.warning(f"Rejected Twilio webhook with invalid signature (checked against {signed_url})")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid signature")
+
     sender = form_data.get("From", "Unknown")
     body = form_data.get("Body", "")
-    
-    # Ideally, we would verify the X-Twilio-Signature here using business.encrypted_twilio_auth_token.
-    # However, since we are using ngrok for local development, the hostname often mismatches 
-    # and causes signature validation to fail. For this testing phase, we log the message.
     
     logger.warning(f"📩 [WHATSAPP] Message to business '{business.name}': {body} (from {sender})")
     
