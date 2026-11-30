@@ -1,16 +1,14 @@
-import os
 import json
 from groq import Groq
 from typing import List, Dict, Any
-from dotenv import load_dotenv
 
-load_dotenv()
+from app.config import settings
 
 def parse_text_with_llm(raw_text: str) -> List[Dict[str, Any]]:
     """
     Sends unstructured text to Groq LLM to extract products matching our schema.
     """
-    client = Groq(api_key=os.environ.get("GROQ_API_KEY"))
+    client = Groq(api_key=settings.GROQ_API_KEY)
     
     system_prompt = """
     You are an expert data extraction assistant. Your job is to extract products from unstructured text.

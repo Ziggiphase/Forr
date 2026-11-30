@@ -5,7 +5,7 @@ from sqlalchemy import func, update
 from uuid import UUID
 import json
 import logging
-import os
+from app.config import settings
 from sqlalchemy.orm import selectinload
 from datetime import datetime, timezone, timedelta
 from pydantic import BaseModel
@@ -19,16 +19,14 @@ from app.api.deps import get_current_active_user
 from app.models.user import User
 from app.services.paystack import initialize_transaction
 from app.core.webhook_security import verify_paystack_signature
+from app.core.plans import PLANS
+from app.services.orders import confirm_payment
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-TIERS = {
-    "free": {"price_ngn": 0, "limit": 50},
-    "pro": {"price_ngn": 10000, "limit": 500},
-    "premium": {"price_ngn": 50000, "limit": 5000}
-}
+TIERS = PLANS  # defined once in app/core/plans.py
 
 class UpgradeRequest(BaseModel):
     plan: str
@@ -69,6 +67,10 @@ async def get_billing_status(
         "limit": business.conversation_limit,
         "usage": usage,
         "period_start": period_start.isoformat(),
+        # When the paid month ends (no automatic renewal yet: roadmap Phase 13).
+        "period_end": business.subscription.current_period_end.isoformat()
+        if business.subscription and business.subscription.current_period_end
+        else None,
         "available_tiers": TIERS
     }
 
@@ -106,7 +108,9 @@ async def upgrade_plan(
                 "business_id": str(business.id),
                 "plan": request.plan,
                 "type": "subscription_upgrade"
-            }
+            },
+            # Back to this business's Billing page, which waits for the webhook to confirm the upgrade.
+            callback_url=f"{settings.FRONTEND_URL.rstrip('/')}/dashboard/businesses/{business.id}/billing?upgrade={request.plan}",
         )
         return {"authorization_url": tx["data"]["authorization_url"]}
     except Exception as e:
@@ -121,7 +125,7 @@ async def paystack_webhook(request: Request, db: AsyncSession = Depends(get_db))
     if not verify_paystack_signature(
         raw_body,
         request.headers.get("x-paystack-signature"),
-        os.getenv("PAYSTACK_SECRET_KEY"),
+        settings.PAYSTACK_SECRET_KEY,
     ):
         logger.warning("Rejected Paystack webhook with a missing or invalid signature")
         raise HTTPException(status_code=401, detail="Invalid signature")
@@ -181,11 +185,5 @@ async def _record_customer_payment(db: AsyncSession, data: dict) -> None:
     if payment is None:
         logger.warning(f"Paystack charge.success for unknown reference {reference}")
         return
-    if payment.status == "success":
-        return  # Paystack can send the same event more than once.
-    if data.get("amount", 0) < payment.amount:
-        logger.warning(f"Payment {reference} paid {data.get('amount')} kobo, expected {payment.amount}; leaving it pending")
-        return
-    payment.status = "success"
-    await db.commit()
-    logger.info(f"Customer payment {reference} confirmed")
+    # Shared with the receipt page's check: whichever arrives first confirms it, once.
+    await confirm_payment(db, payment, int(data.get("amount") or 0))

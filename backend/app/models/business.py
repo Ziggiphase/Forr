@@ -3,6 +3,7 @@ from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 import uuid
 from app.models.base import Base
+from app.core.plans import conversation_limit_for
 
 class Business(Base):
     __tablename__ = "businesses"
@@ -45,12 +46,7 @@ class Business(Base):
 
     @property
     def conversation_limit(self) -> int:
-        tier = self.subscription.plan_tier if self.subscription else "free"
-        if tier == "pro":
-            return 500
-        elif tier == "premium":
-            return 5000
-        return 50 # default free tier limit
+        return conversation_limit_for(self.subscription.plan_tier if self.subscription else None)
 
     @property
     def is_telegram_connected(self) -> bool:

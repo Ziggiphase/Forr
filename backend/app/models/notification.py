@@ -13,6 +13,8 @@ class Notification(Base):
     title = Column(String, nullable=False)
     message = Column(String, nullable=False)
     is_read = Column(Boolean, default=False, nullable=False)
+    # The app page this notification opens, e.g. /dashboard/businesses/<id>/billing.
+    link = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     user = relationship("User", back_populates="notifications")

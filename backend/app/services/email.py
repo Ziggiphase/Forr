@@ -1,33 +1,48 @@
-import os
-import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+"""Sending email. Every email Forr sends goes through send_email().
+
+Uses Gmail SMTP with SMTP_USER / SMTP_PASS from the root .env. Without them (local
+development), the email is written to the server log instead, so verification and
+reset links can still be followed.
+"""
+import asyncio
 import logging
+import smtplib
+from email.message import EmailMessage
+
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-SMTP_USER = os.getenv("SMTP_USER")
-SMTP_PASS = os.getenv("SMTP_PASS")
+SMTP_HOST = "smtp.gmail.com"
+SMTP_PORT = 587
 
-async def send_email(to_email: str, subject: str, body: str):
-    if not SMTP_USER or not SMTP_PASS:
-        logger.warning(f"SMTP credentials missing. Would have sent email to {to_email}: {subject}")
-        return
 
-    msg = MIMEMultipart()
-    msg['From'] = SMTP_USER
-    msg['To'] = to_email
-    msg['Subject'] = subject
-    msg.attach(MIMEText(body, 'plain'))
+def _send_sync(message: EmailMessage) -> None:
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
+        server.starttls()
+        server.login(settings.SMTP_USER, settings.SMTP_PASS)
+        server.send_message(message)
+
+
+async def send_email(to_email: str, subject: str, body: str, reply_to: str | None = None) -> bool:
+    """Send a plain-text email. Returns True if it was handed to the mail server."""
+    if not settings.SMTP_USER or not settings.SMTP_PASS:
+        logger.warning("SMTP is not configured; email not sent.\nTo: %s\nSubject: %s\n\n%s", to_email, subject, body)
+        return False
+
+    message = EmailMessage()
+    message["From"] = settings.SMTP_USER
+    message["To"] = to_email
+    message["Subject"] = subject
+    if reply_to:
+        message["Reply-To"] = reply_to
+    message.set_content(body)
 
     try:
-        # We use a synchronous SMTP call here in an async function for simplicity in MVP.
-        # In production, use aiosmtplib.
-        server = smtplib.SMTP('smtp.gmail.com', 587)
-        server.starttls()
-        server.login(SMTP_USER, SMTP_PASS)
-        server.send_message(msg)
-        server.quit()
-        logger.info(f"Email sent to {to_email}")
-    except Exception as e:
-        logger.error(f"Failed to send email to {to_email}: {e}")
+        # smtplib blocks, so run it off the event loop.
+        await asyncio.to_thread(_send_sync, message)
+        logger.info("Email sent to %s: %s", to_email, subject)
+        return True
+    except Exception:
+        logger.exception("Failed to send email to %s: %s", to_email, subject)
+        return False

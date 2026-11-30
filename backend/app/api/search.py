@@ -12,7 +12,8 @@ from app.models.conversation import Conversation
 
 router = APIRouter()
 
-@router.get("/")
+# No trailing slash (see notifications.py).
+@router.get("")
 async def global_search(
     q: str,
     db: AsyncSession = Depends(get_db),

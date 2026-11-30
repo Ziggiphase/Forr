@@ -1,0 +1,122 @@
+"""Inbox list previews, owner status changes, Channels info and product bulk import, through the API."""
+from fastapi.testclient import TestClient
+
+from app.api import businesses as businesses_api
+from app.core.security import create_access_token
+from app.database import async_session, engine
+from app.main import app
+from app.models.conversation import Conversation
+from app.models.message import Message
+from app.models.user import User
+
+
+async def _client(business) -> TestClient:
+    async with async_session() as db:
+        email = (await db.get(User, business.owner_id)).email
+    await engine.dispose()  # TestClient runs on its own event loop
+    client = TestClient(app)
+    client.headers["Authorization"] = f"Bearer {create_access_token(email)}"
+    return client
+
+
+async def test_conversation_list_has_last_message_and_resolve_is_allowed(business):
+    async with async_session() as db:
+        conv = Conversation(business_id=business.id, channel="telegram", customer_identifier="c1", status="ai_handling")
+        db.add(conv)
+        await db.flush()
+        db.add_all([
+            Message(conversation_id=conv.id, sender_type="customer", content="first"),
+            Message(conversation_id=conv.id, sender_type="ai", content="latest reply"),
+        ])
+        await db.commit()
+        conv_id = conv.id
+    client = await _client(business)
+
+    rows = client.get(f"/api/v1/businesses/{business.id}/conversations").json()
+    assert rows[0]["last_message"] in {"first", "latest reply"}  # same timestamp in a fast test; one of them
+    assert rows[0]["last_sender"] in {"customer", "ai"}
+    assert client.put(f"/api/v1/conversations/{conv_id}/status", json={"status": "resolved"}).status_code == 200
+    assert client.put(f"/api/v1/conversations/{conv_id}/status", json={"status": "deleted"}).status_code == 400
+
+
+async def test_channels_info_and_whatsapp_number(business, monkeypatch):
+    async def accept(sid, token):
+        return True
+
+    async def reject(sid, token):
+        return False
+
+    monkeypatch.setattr(businesses_api.settings, "PUBLIC_BASE_URL", "https://example.ngrok.app/")
+    client = await _client(business)
+
+    info = client.get(f"/api/v1/businesses/{business.id}/channels").json()
+    assert info["whatsapp"] == {
+        "connected": False,
+        "phone_number": None,
+        "webhook_url": f"https://example.ngrok.app/api/v1/webhooks/twilio/whatsapp/{business.id}",
+    }
+
+    monkeypatch.setattr(businesses_api, "twilio_credentials_work", reject)
+    bad = client.post(f"/api/v1/businesses/{business.id}/integrations/whatsapp", json={"twilio_sid": "AC1", "twilio_auth_token": "x"})
+    assert bad.status_code == 400
+
+    monkeypatch.setattr(businesses_api, "twilio_credentials_work", accept)
+    ok = client.post(
+        f"/api/v1/businesses/{business.id}/integrations/whatsapp",
+        json={"twilio_sid": "AC1", "twilio_auth_token": "x", "twilio_phone_number": "+1 415 523 8886"},
+    )
+    assert ok.status_code == 200
+    info = client.get(f"/api/v1/businesses/{business.id}/channels").json()
+    assert info["whatsapp"]["connected"] is True
+    assert info["whatsapp"]["phone_number"] == "+14155238886"
+
+
+async def test_bulk_import_keeps_the_status_sent(business):
+    client = await _client(business)
+    rows = [
+        {"name": "Tote", "price": 8500, "quantity": 3, "category": "Other", "status": "active"},
+        {"name": "Scarf", "price": 2000, "quantity": 1, "category": "Other", "status": "draft"},
+    ]
+    assert client.post(f"/api/v1/businesses/{business.id}/products/bulk", json=rows).status_code == 201
+    stored = {p["name"]: p["status"] for p in client.get(f"/api/v1/businesses/{business.id}/products").json()}
+    assert stored == {"Tote": "active", "Scarf": "draft"}
+
+
+async def test_upload_rejects_big_and_unknown_files(business):
+    client = await _client(business)
+    big = client.post(f"/api/v1/businesses/{business.id}/products/upload/parse", files={"file": ("big.csv", b"a" * (5 * 1024 * 1024 + 1))})
+    assert big.status_code == 400 and "5 MB" in big.json()["detail"]
+    odd = client.post(f"/api/v1/businesses/{business.id}/products/upload/parse", files={"file": ("list.txt", b"name,price")})
+    assert odd.status_code == 400 and "Unsupported" in odd.json()["detail"]
+    csv = client.post(
+        f"/api/v1/businesses/{business.id}/products/upload/parse",
+        files={"file": ("LIST.CSV", b"Product,Price\nTote,8500\n")},
+    )
+    assert csv.status_code == 200 and csv.json()["data"] == [{"Product": "Tote", "Price": "8500"}]
+
+
+async def test_a_reply_the_channel_rejects_is_not_saved(business, monkeypatch):
+    from app.api import inbox as inbox_api
+    from app.core.encryption import encrypt_token
+    from app.models.business import Business
+
+    class Rejected:
+        status_code = 401
+        text = "Unauthorized"
+
+    async def reject(*args, **kwargs):
+        return Rejected()
+
+    async with async_session() as db:
+        biz = await db.get(Business, business.id)
+        biz.encrypted_telegram_token = encrypt_token("000:bad")
+        conv = Conversation(business_id=business.id, channel="telegram", customer_identifier="c9", status="manual")
+        db.add(conv)
+        await db.commit()
+        conv_id = conv.id
+    monkeypatch.setattr(inbox_api, "send_telegram_message", reject)
+    client = await _client(business)
+
+    res = client.post(f"/api/v1/conversations/{conv_id}/messages", json={"content": "Hello"})
+    assert res.status_code == 502
+    assert client.get(f"/api/v1/conversations/{conv_id}/messages").json() == []

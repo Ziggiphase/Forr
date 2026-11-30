@@ -8,6 +8,7 @@ from app.database import async_session
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.message import Message
+from app.models.notification import Notification
 from app.services.agent import generate_agent_response
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,11 @@ FEEDBACK_PROMPT = "Was this helpful? Reply with 👍 or 👎"
 FEEDBACK_THANKS = "Thank you for your feedback!"
 FEEDBACK_SORRY = "We're sorry to hear that. A human will review this conversation."
 ESCALATION_HOLDING = "Thanks for your patience. I've passed this to the team, and someone will reply here shortly."
+
+
+def fallback_holding(business_name: str) -> str:
+    """What the customer hears when the AI is unavailable (AI sheet fallback)."""
+    return f"Thanks for your message! Someone from {business_name} will reply shortly."
 
 _THUMBS_UP = {"👍", "+1", "yes", "helpful", "good"}
 _THUMBS_DOWN = {"👎", "-1", "no", "not helpful", "bad"}
@@ -131,6 +137,10 @@ async def process_incoming_message(
                 await session.commit()
                 return reply
 
+        # The owner marked it resolved, and the customer has written again: it's a new question for the agent.
+        if conversation.status == "resolved":
+            conversation.status = "ai_handling"
+
         # 4. Agent Mode switched off for the whole business: hand over to the owner.
         if conversation.status == "ai_handling" and not business.agent_enabled:
             conversation.status = "needs_human"
@@ -148,10 +158,21 @@ async def process_incoming_message(
                 business_id, content, conversation.id, conversation.customer_identifier, history=history
             )
         except Exception as e:
+            # Fallback (Site Blueprint, AI sheet): the customer is told a person will reply,
+            # the chat is flagged for the owner, and the owner is notified. Never silence.
             logger.error(f"Error generating AI response for business {business_id}: {e}")
-            ai_response, should_escalate, is_resolved, limit_reached, total_tokens = (
-                "Sorry, I am currently unavailable.", False, False, False, 0
+            conversation.status = "needs_human"
+            reply = save_reply(fallback_holding(business.name))
+            session.add(
+                Notification(
+                    user_id=business.owner_id,
+                    title="A customer is waiting for you",
+                    message=f"The AI agent for {business.name} couldn't answer {conversation.customer_name or 'a customer'} just now, so the chat was handed to you.",
+                    link=f"/dashboard/businesses/{business.id}/inbox?conversation={conversation.id}",
+                )
             )
+            await session.commit()
+            return reply
 
         if limit_reached:
             conversation.status = "limit_reached"

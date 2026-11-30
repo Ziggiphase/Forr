@@ -30,7 +30,9 @@ class ConversationRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     
-    # We can also include the last message snippet if needed, but for now we'll just return the base model
+    # Newest message, for the Inbox list preview (filled in by the list endpoint).
+    last_message: str | None = None
+    last_sender: str | None = None
     
     class Config:
         from_attributes = True

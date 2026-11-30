@@ -1,99 +1,95 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Cookies from "js-cookie";
+import { useRouter } from "next/navigation";
+import { useCallback, useState } from "react";
+import { Bell, CheckCheck } from "lucide-react";
+import { buttonClass, Card, EmptyState, ErrorState, LoadingCards, PageHeader } from "@/components/app/ui";
+import { api, errorText } from "@/lib/api";
+import { timeAgo } from "@/lib/format";
+import type { Notification } from "@/lib/types";
+import { useLoad } from "@/lib/useLoad";
+
+// Site Blueprint: Notifications card. Newest first, unread highlighted; clicking one marks it read
+// and opens where it points.
 
 export default function NotificationsPage() {
-  const [notifications, setNotifications] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const router = useRouter();
+  const [state, reload] = useLoad(useCallback(() => api<Notification[]>("/notifications"), []));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  const fetchNotifications = async () => {
-    const token = Cookies.get("access_token");
+  // The bell in the top bar refreshes its count on navigation; this nudges it now.
+  const changed = () => window.dispatchEvent(new Event("forr:notifications-changed"));
+
+  async function open(n: Notification) {
+    if (!n.is_read) {
+      await api(`/notifications/${n.id}/read`, { method: "POST" }).catch(() => undefined);
+      changed();
+    }
+    if (n.link) router.push(n.link);
+    else reload();
+  }
+
+  async function readAll() {
+    setBusy(true);
+    setError("");
     try {
-      const res = await fetch("/api/v1/notifications", {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setNotifications(data);
-      }
+      await api("/notifications/read-all", { method: "POST" });
+      changed();
+      reload();
     } catch (err) {
-      console.error(err);
+      setError(errorText(err));
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
-  };
+  }
 
-  useEffect(() => {
-    fetchNotifications();
-  }, []);
-
-  const markAsRead = async (id: string) => {
-    const token = Cookies.get("access_token");
-    try {
-      await fetch(`/api/v1/notifications/${id}/read`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  const markAllAsRead = async () => {
-    const token = Cookies.get("access_token");
-    try {
-      await fetch("/api/v1/notifications/read-all", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  if (loading) return <div>Loading notifications...</div>;
+  const unread = state.status === "ready" ? state.data.filter((n) => !n.is_read).length : 0;
 
   return (
-    <div>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
-        <h1 style={{ margin: 0 }}>Notifications</h1>
-        {notifications.some(n => !n.is_read) && (
-          <button onClick={markAllAsRead} style={{ background: "black", color: "white", padding: "8px 16px", borderRadius: "4px", border: "none", cursor: "pointer" }}>
-            Mark All as Read
-          </button>
-        )}
-      </div>
-
-      {notifications.length === 0 ? (
-        <p style={{ color: "gray" }}>You have no notifications.</p>
+    <div className="mx-auto w-full max-w-3xl space-y-6">
+      <PageHeader
+        title="Notifications"
+        subtitle={unread ? `${unread} unread` : undefined}
+        action={
+          unread > 0 ? (
+            <button type="button" onClick={readAll} disabled={busy} className={buttonClass.secondary}>
+              <CheckCheck className="h-4 w-4" aria-hidden /> {busy ? "Marking…" : "Mark all read"}
+            </button>
+          ) : undefined
+        }
+      />
+      {error && (
+        <p className="rounded-lg bg-error-container px-4 py-3 text-sm text-error" role="alert">
+          {error}
+        </p>
+      )}
+      {state.status === "loading" ? (
+        <LoadingCards count={2} />
+      ) : state.status === "error" ? (
+        <ErrorState message={state.message} onRetry={reload} />
+      ) : state.data.length === 0 ? (
+        <EmptyState icon={<Bell className="h-8 w-8" aria-hidden />} title="You're all caught up" text="We'll let you know here when something needs your attention." />
       ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: "10px", maxWidth: "800px" }}>
-          {notifications.map(n => (
-            <div key={n.id} style={{ 
-              padding: "15px", 
-              border: "1px solid #ddd", 
-              borderRadius: "8px", 
-              background: n.is_read ? "#fff" : "#f0f8ff",
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "flex-start"
-            }}>
-              <div>
-                <h3 style={{ margin: "0 0 5px 0" }}>{n.title}</h3>
-                <p style={{ margin: 0, color: "#333", fontSize: "14px" }}>{n.message}</p>
-                <small style={{ color: "gray", display: "block", marginTop: "5px" }}>{new Date(n.created_at).toLocaleString()}</small>
-              </div>
-              {!n.is_read && (
-                <button onClick={() => markAsRead(n.id)} style={{ background: "transparent", color: "blue", border: "none", cursor: "pointer", fontSize: "12px", textDecoration: "underline" }}>
-                  Mark Read
+        <Card>
+          <ul className="divide-y divide-line">
+            {state.data.map((n) => (
+              <li key={n.id}>
+                <button type="button" onClick={() => open(n)} className={`flex w-full gap-3 px-5 py-4 text-left hover:bg-warm ${n.is_read ? "" : "bg-coral-tint/40"}`}>
+                  <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.is_read ? "bg-transparent" : "bg-coral"}`} aria-label={n.is_read ? undefined : "Unread"} />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className={`text-sm ${n.is_read ? "text-ink" : "font-semibold text-ink"}`}>{n.title}</span>
+                      <span className="shrink-0 text-xs text-slate">{timeAgo(n.created_at)}</span>
+                    </span>
+                    <span className="mt-0.5 block text-sm text-slate">{n.message}</span>
+                    {n.link && <span className="mt-1 block text-xs font-medium text-coral">Open</span>}
+                  </span>
                 </button>
-              )}
-            </div>
-          ))}
-        </div>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
     </div>
   );

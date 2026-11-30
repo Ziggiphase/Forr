@@ -1,13 +1,14 @@
-import os
 import httpx
 import logging
+
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 # Paystack API Keys
-PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY")
+PAYSTACK_SECRET_KEY = settings.PAYSTACK_SECRET_KEY
 
-async def initialize_transaction(email: str, amount: int, metadata: dict, subaccount: str = None) -> dict:
+async def initialize_transaction(email: str, amount: int, metadata: dict, subaccount: str = None, callback_url: str | None = None, reference: str | None = None) -> dict:
     """
     Initializes a transaction on Paystack.
     amount is in kobo (NGN).
@@ -19,7 +20,7 @@ async def initialize_transaction(email: str, amount: int, metadata: dict, subacc
             "data": {
                 "authorization_url": "https://checkout.paystack.com/mock-transaction",
                 "access_code": "mock_code",
-                "reference": "mock_ref_" + str(amount)
+                "reference": reference or "mock_ref_" + str(amount)
             }
         }
         
@@ -33,6 +34,11 @@ async def initialize_transaction(email: str, amount: int, metadata: dict, subacc
         "amount": amount,
         "metadata": metadata
     }
+    if reference:
+        data["reference"] = reference
+    if callback_url:
+        # Where Paystack sends the payer back to after paying (or cancelling).
+        data["callback_url"] = callback_url
     if subaccount:
         data["subaccount"] = subaccount
         data["transaction_charge"] = int(amount * 0.02) # Forr takes 2% cut
