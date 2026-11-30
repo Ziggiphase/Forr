@@ -12,15 +12,19 @@ class User(Base):
     email = Column(String, unique=True, index=True, nullable=False)
     password_hash = Column(String, nullable=False)
     nin = Column(String, nullable=True) # Stored unverified for now
-    dob = Column(Date, nullable=False)
-    nationality = Column(String, nullable=False)
-    gender = Column(String, nullable=False)
-    state = Column(String, nullable=False)
-    address = Column(String, nullable=False)
-    phone_number = Column(String, nullable=False)
+    dob = Column(Date, nullable=True)  # no longer asked at sign-up
+    nationality = Column(String, nullable=True)  # no longer asked at sign-up
+    gender = Column(String, nullable=True)  # no longer asked at sign-up
+    state = Column(String, nullable=True)  # no longer asked at sign-up
+    address = Column(String, nullable=True)  # no longer asked at sign-up
+    phone_number = Column(String, nullable=True)  # no longer asked at sign-up
     
     is_active = Column(Boolean, default=False, nullable=False)
     is_email_verified = Column(Boolean, default=False, nullable=False)
+    # owner (default) or admin; admins are set directly in the database, never from the app.
+    role = Column(String, nullable=False, server_default="owner", default="owner")
+    # active or suspended; a suspended user can't log in or use the API.
+    status = Column(String, nullable=False, server_default="active", default="active")
 
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

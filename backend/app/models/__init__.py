@@ -8,3 +8,5 @@ from app.models.message import Message
 from app.models.subscription import Subscription
 from app.models.payment import Payment
 from app.models.notification import Notification
+from app.models.audit_log import AuditLog
+from app.models.ai_event import AiEvent

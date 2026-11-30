@@ -14,6 +14,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # access to the values within the .ini file in use.
 config = context.config
 
+# One source for the database address: DATABASE_URL in the root .env (see app/config.py),
+# unless the caller (e.g. the integration tests) already set one.
+if not config.get_main_option("sqlalchemy.url"):
+    from app.config import settings
+    config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
+
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
 if config.config_file_name is not None:
@@ -29,6 +35,8 @@ import app.models.business  # noqa: F401
 import app.models.product  # noqa: F401
 import app.models.conversation # noqa: F401
 import app.models.message # noqa: F401
+import app.models.audit_log  # noqa: F401
+import app.models.ai_event  # noqa: F401
 target_metadata = Base.metadata
 
 

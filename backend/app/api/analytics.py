@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.message import Message
+from app.models.payment import Payment
 from app.api.deps import get_current_active_user
 from app.models.user import User
 
@@ -103,8 +104,25 @@ async def get_analytics(
         elif row.satisfaction == "down":
             sat_data["thumbs_down"] = row.cnt
 
+    # Top products: what customers actually paid for in this window (from each order's items).
+    paid = await db.execute(
+        select(Payment.items).where(
+            Payment.business_id == business_id, Payment.status == "success", Payment.paid_at >= cutoff_date
+        )
+    )
+    sold: dict[str, dict] = {}
+    for (items,) in paid:
+        for item in items or []:
+            key = str(item.get("product_id") or item.get("name"))
+            entry = sold.setdefault(key, {"product_id": item.get("product_id"), "name": item.get("name") or "Product", "quantity": 0, "revenue_kobo": 0})
+            qty = int(item.get("quantity") or 0)
+            entry["quantity"] += qty
+            entry["revenue_kobo"] += qty * int(item.get("unit_price_kobo") or 0)
+    top_products = sorted(sold.values(), key=lambda e: (e["revenue_kobo"], e["quantity"]), reverse=True)[:5]
+
     return {
         "total_conversations": total_conv,
+        "top_products": top_products,
         "escalation_rate": escalation_rate,
         "activity": activity_data,
         "response_time": {

@@ -111,3 +111,14 @@ async def test_agent_mode_off_sends_everything_to_the_owner(business, monkeypatc
     assert agent.calls == []
     assert (await _conversation(business)).status == "needs_human"
     assert (await _messages(business)) == [("customer", "Hi, is the shop open?")]
+
+
+async def test_resolved_conversation_reopens_for_the_agent(business, monkeypatch):
+    agent = FakeAgent()
+    monkeypatch.setattr(inbox, "generate_agent_response", agent)
+    await _send(business, "hello")
+    await _set_status(business, "resolved")
+
+    reply = await _send(business, "one more question")
+    assert reply == agent.reply
+    assert (await _conversation(business)).status == "ai_handling"

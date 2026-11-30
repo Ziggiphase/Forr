@@ -104,3 +104,15 @@ def test_twilio_signature_for_a_different_url_is_rejected(whatsapp_business, mon
     signature = compute_twilio_signature(f"https://attacker.example{WEBHOOK_PATH}", params, AUTH_TOKEN)
     res = client.post(WEBHOOK_PATH, data=params, headers={"x-twilio-signature": signature})
     assert res.status_code == 403
+
+
+def test_list_routes_answer_without_a_trailing_slash():
+    """A slash redirect from the backend makes the browser drop the login header (seen as a 401)."""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    for path in ("/api/v1/notifications", "/api/v1/search?q=ab"):
+        res = client.get(path, follow_redirects=False)
+        assert res.status_code == 401, (path, res.status_code)  # reaches the route (needs login), no 307

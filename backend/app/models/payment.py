@@ -1,5 +1,5 @@
-from sqlalchemy import Column, String, DateTime, ForeignKey, Integer
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Column, String, DateTime, ForeignKey, Integer, func
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 import uuid
 from app.models.base import Base
 
@@ -17,4 +17,13 @@ class Payment(Base):
     paystack_reference = Column(String, nullable=False, unique=True, index=True)
     customer_identifier = Column(String, nullable=True, index=True)
     
-    # Can add other fields like product_id later if needed
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    # Set when Paystack confirms the payment (webhook).
+    paid_at = Column(DateTime(timezone=True), nullable=True)
+    # [{"product_id", "name", "quantity", "unit_price_kobo"}], priced from the catalogue. Empty for old orders.
+    items = Column(JSONB, nullable=True)
+    # Public code in the customer's checkout link (/pay/<reference>); empty for orders made before Forr links.
+    reference = Column(String, nullable=True, unique=True, index=True)
+    customer_email = Column(String, nullable=True)
+    # Paystack payment page for the current attempt, reused if the customer reloads checkout.
+    checkout_url = Column(String, nullable=True)

@@ -45,6 +45,12 @@ async def twilio_whatsapp_webhook(
         logger.warning(f"Rejected Twilio webhook with invalid signature (checked against {signed_url})")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid signature")
 
+    # Replies must come from the number the customer wrote to; remember it if Channels didn't set it.
+    to_number = form_data.get("To")
+    if to_number and not business.twilio_phone_number:
+        business.twilio_phone_number = str(to_number)
+        await db.commit()
+
     sender = form_data.get("From", "Unknown")
     body = form_data.get("Body", "")
     

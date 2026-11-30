@@ -10,7 +10,8 @@ from app.models.notification import Notification
 
 router = APIRouter()
 
-@router.get("/")
+# No trailing slash: a slash redirect sends the browser to the backend directly and drops the login header.
+@router.get("")
 async def get_notifications(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
@@ -25,6 +26,7 @@ async def get_notifications(
             "title": n.title,
             "message": n.message,
             "is_read": n.is_read,
+            "link": n.link,
             "created_at": n.created_at.isoformat()
         } for n in notifications
     ]

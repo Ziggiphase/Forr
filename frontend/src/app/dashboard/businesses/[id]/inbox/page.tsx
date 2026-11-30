@@ -1,415 +1,382 @@
-'use client';
+"use client";
 
-import { useState, useEffect, useRef } from 'react';
-import { useRouter, useParams } from 'next/navigation';
-import { format } from 'date-fns';
-import Cookies from "js-cookie";
+import Link from "next/link";
+import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Bot, CheckCheck, Hand, Inbox, MessageCircle, RotateCcw, Send, SendHorizontal, UserRound } from "lucide-react";
+import { Badge, buttonClass, EmptyState, ErrorState, NotFoundState, Skeleton } from "@/components/app/ui";
+import { api, errorText } from "@/lib/api";
+import { channelLabel, conversationStatus, timeAgo } from "@/lib/format";
+import { businessPath } from "@/lib/site";
+import { usePoll } from "@/lib/usePoll";
+
+// Site Blueprint: Inbox card. List | thread | customer panel; one column at a time on phones.
 
 type Conversation = {
   id: string;
-  business_id: string;
   channel: string;
   customer_identifier: string;
   customer_name: string | null;
   status: string;
-  last_activity_at: string;
   is_unread: boolean;
-};
-
-type Message = {
-  id: string;
-  conversation_id: string;
-  sender_type: string;
-  content: string;
+  last_activity_at: string;
   created_at: string;
+  last_message: string | null;
+  last_sender: string | null;
 };
+type Message = { id: string; sender_type: "customer" | "ai" | "human" | string; content: string; created_at: string };
+type Filter = "all" | "unread" | "needs" | "resolved";
 
-import Link from "next/link";
+const FILTERS: { key: Filter; label: string; test: (c: Conversation) => boolean }[] = [
+  { key: "all", label: "All", test: () => true },
+  { key: "unread", label: "Unread", test: (c) => c.is_unread },
+  { key: "needs", label: "Needs you", test: (c) => c.status === "needs_human" || c.status === "limit_reached" },
+  { key: "resolved", label: "Resolved", test: (c) => c.status === "resolved" || c.status === "resolved_pending_feedback" },
+];
+
+const customerName = (c: Conversation) => c.customer_name || c.customer_identifier.replace(/^whatsapp:/, "");
 
 export default function InboxPage() {
+  return (
+    <Suspense>
+      <InboxView />
+    </Suspense>
+  );
+}
+
+function InboxView() {
+  const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const params = useParams();
-  const id = params?.id as string;
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [replyText, setReplyText] = useState("");
-  const [isSending, setIsSending] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const selectedId = useSearchParams().get("conversation");
+  const [filter, setFilter] = useState<Filter>("all");
 
-  // Poll intervals
-  const CONVERSATION_POLL_MS = 10000; // 10s
-  const MESSAGE_POLL_MS = 5000; // 5s
+  const loadList = useCallback(() => api<Conversation[]>(`/businesses/${id}/conversations`), [id]);
+  const [list, refreshList, mutateList] = usePoll(loadList, 5000);
 
-  const fetchConversations = async () => {
-    try {
-      const token = Cookies.get("access_token");
-      const res = await fetch(`/api/v1/businesses/${id}/conversations`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setConversations(data);
-      }
-    } catch (err) {
-      console.error("Failed to fetch conversations", err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const select = (convId: string | null) => router.replace(convId ? `?conversation=${convId}` : "?", { scroll: false });
+  const conversations = useMemo(() => list.data ?? [], [list.data]);
+  const shown = conversations.filter(FILTERS.find((f) => f.key === filter)!.test);
+  const selected = conversations.find((c) => c.id === selectedId) ?? null;
 
-  const fetchMessages = async (conversationId: string) => {
-    try {
-      const token = Cookies.get("access_token");
-      const res = await fetch(`/api/v1/conversations/${conversationId}/messages`, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setMessages(prev => {
-          const tempMessages = prev.filter(m => m.id.startsWith('temp-') && m.conversation_id === conversationId);
-          const newMessages = [...data];
-          tempMessages.forEach(tempM => {
-            const isDuplicate = data.some((sm: Message) => sm.content === tempM.content && sm.sender_type === tempM.sender_type);
-            if (!isDuplicate) {
-              newMessages.push(tempM);
-            }
-          });
-          return newMessages.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-        });
-        setTimeout(() => {
-          messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-        }, 100);
-      }
-    } catch (err) {
-      console.error("Failed to fetch messages", err);
-    }
-  };
+  if (list.loading) return <InboxSkeleton />;
+  if (!list.data && list.error) return <div className="p-6">{list.notFound ? <NotFoundState what="business" /> : <ErrorState message={list.error} onRetry={refreshList} />}</div>;
 
-  const updateConversationStatus = async (conversationId: string, newStatus: string) => {
-    try {
-      const token = Cookies.get("access_token");
-      const res = await fetch(`/api/v1/conversations/${conversationId}/status`, {
-        method: 'PUT',
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ status: newStatus })
-      });
-      if (res.ok) {
-        // Optimistically update local state
-        setConversations(prev => prev.map(c => 
-          c.id === conversationId ? { ...c, status: newStatus } : c
-        ));
-        if (activeConversation?.id === conversationId) {
-          setActiveConversation(prev => prev ? { ...prev, status: newStatus } : null);
-        }
-      }
-    } catch (err) {
-      console.error("Failed to update status", err);
-    }
-  };
-
-  const sendMessage = async () => {
-    if (!replyText.trim() || !activeConversation || isSending) return;
-    
-    const content = replyText.trim();
-    setReplyText("");
-    setIsSending(true);
-
-    const tempId = `temp-${Date.now()}`;
-    const optimisticMsg: Message = {
-      id: tempId,
-      conversation_id: activeConversation.id,
-      sender_type: 'human',
-      content: content,
-      created_at: new Date().toISOString()
-    };
-    
-    setMessages(prev => [...prev, optimisticMsg]);
-    setTimeout(() => {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }, 50);
-
-    try {
-      const token = Cookies.get("access_token");
-      const res = await fetch(`/api/v1/conversations/${activeConversation.id}/messages`, {
-        method: 'POST',
-        headers: { 
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ content })
-      });
-      
-      if (res.ok) {
-        const savedMsg = await res.json();
-        setMessages(prev => prev.map(m => m.id === tempId ? savedMsg : m));
-        // Auto-takeover
-        if (activeConversation.status !== 'manual') {
-          updateConversationStatus(activeConversation.id, 'manual');
-        }
-      } else {
-        console.error("Failed to send message", await res.text());
-        // Remove optimistic message on failure
-        setMessages(prev => prev.filter(m => m.id !== tempId));
-      }
-    } catch (err) {
-      console.error("Error sending message", err);
-      setMessages(prev => prev.filter(m => m.id !== tempId));
-    } finally {
-      setIsSending(false);
-      fetchConversations(); // Update list to bump conversation
-    }
-  };
-
-  const markAsRead = async (conversationId: string) => {
-    try {
-      const token = Cookies.get("access_token");
-      await fetch(`/api/v1/conversations/${conversationId}/read`, {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      // Optimistically update local state
-      setConversations(prev => prev.map(c => 
-        c.id === conversationId ? { ...c, is_unread: false } : c
-      ));
-    } catch (err) {
-      console.error("Failed to mark as read", err);
-    }
-  };
-
-  useEffect(() => {
-    if (!id) return;
-    fetchConversations();
-    // Swappable for WebSockets later
-    const intervalId = setInterval(fetchConversations, CONVERSATION_POLL_MS);
-    return () => clearInterval(intervalId);
-  }, [id]);
-
-  useEffect(() => {
-    if (activeConversation) {
-      fetchMessages(activeConversation.id);
-      if (activeConversation.is_unread) {
-        markAsRead(activeConversation.id);
-      }
-      // Swappable for WebSockets later
-      const intervalId = setInterval(() => {
-        fetchMessages(activeConversation.id);
-      }, MESSAGE_POLL_MS);
-      return () => clearInterval(intervalId);
-    } else {
-      setMessages([]);
-    }
-  }, [activeConversation]);
-
-  if (isLoading) {
-    return <div className="p-8 text-center text-on-surface-variant h-full flex items-center justify-center font-body-lg">Loading inbox...</div>;
-  }
+  if (conversations.length === 0)
+    return (
+      <div className="p-4 sm:p-6">
+        <EmptyState
+          icon={<Inbox className="h-8 w-8" aria-hidden />}
+          title="No conversations yet"
+          text="When customers message your business on WhatsApp or Telegram, their chats appear here."
+          action={
+            <Link href={businessPath(id, "channels")} className={buttonClass.primary}>
+              Connect a channel
+            </Link>
+          }
+        />
+      </div>
+    );
 
   return (
-    <div className="flex flex-1 overflow-hidden bg-background text-on-surface w-full h-full">
-      {/* Conversation List Sidebar */}
-      <section className={`w-full md:w-80 border-r border-secondary-container bg-surface-bright flex flex-col h-full flex-shrink-0 ${activeConversation ? 'hidden md:flex' : 'flex'}`}>
-        <div className="p-4 border-b border-secondary-container flex justify-between items-center bg-surface">
-          <div className="flex items-center gap-2">
-            <button onClick={() => router.push(`/dashboard/businesses/${id}`)} className="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors">arrow_back</button>
-            <h3 className="font-headline-md text-[20px] font-semibold">Conversations</h3>
-          </div>
-          <button className="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors">filter_list</button>
+    <div className="flex min-h-0 flex-1">
+      {/* Conversation list */}
+      <section className={`${selectedId ? "hidden lg:flex" : "flex"} w-full flex-col border-r border-line lg:w-80 lg:shrink-0`} aria-label="Conversations">
+        <div className="flex flex-wrap gap-1 border-b border-line p-2" role="tablist" aria-label="Filter conversations">
+          {FILTERS.map((f) => {
+            const count = conversations.filter(f.test).length;
+            return (
+              <button
+                key={f.key}
+                type="button"
+                role="tab"
+                aria-selected={filter === f.key}
+                onClick={() => setFilter(f.key)}
+                className={`rounded-lg px-2.5 py-1 text-sm font-medium ${filter === f.key ? "bg-ink text-white" : "text-ink hover:bg-mist"}`}
+              >
+                {f.label}
+                {f.key !== "all" && count > 0 && <span className="ml-1 opacity-70">{count}</span>}
+              </button>
+            );
+          })}
         </div>
-        
-        <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1">
-          {conversations.length === 0 ? (
-            <div className="p-4 text-center text-on-surface-variant font-body-md">No conversations yet.</div>
-          ) : (
-            conversations.map((conv) => {
-              const isActive = activeConversation?.id === conv.id;
-              return (
-                <div 
-                  key={conv.id} 
-                  onClick={() => setActiveConversation(conv)}
-                  className={`p-3 rounded-lg cursor-pointer border transition-colors flex flex-col gap-sm shadow-[0_4px_20px_-5px_rgba(0,0,0,0.04)] relative
-                    ${isActive ? 'bg-surface-container border-transparent' : 'bg-transparent border-transparent hover:bg-surface-container-highest'}
-                  `}
-                >
-                  {isActive && <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-8 bg-primary rounded-r-full"></div>}
-                  
-                  <div className={`flex justify-between items-start ${isActive ? 'ml-2' : ''}`}>
-                    <div className="flex items-center gap-2 relative">
-                      <span className={`material-symbols-outlined text-[18px] ${isActive ? 'text-primary' : 'text-on-surface-variant'}`}>
-                        {conv.channel === 'whatsapp' ? 'chat' : 'send'}
-                      </span>
-                      <span className={`font-label-md text-label-md text-on-surface ${conv.is_unread ? 'font-bold' : 'font-medium'}`}>
-                        {conv.customer_name || conv.customer_identifier}
-                      </span>
-                      {conv.is_unread && (
-                        <span className="w-2 h-2 rounded-full bg-primary absolute -right-3 top-1"></span>
-                      )}
-                    </div>
-                    <span className="font-label-sm text-label-sm text-on-surface-variant">
-                      {format(new Date(conv.last_activity_at), 'HH:mm')}
-                    </span>
-                  </div>
-                  
-                  <div className={`flex items-center gap-2 ${isActive ? 'ml-2' : ''} mt-1`}>
-                    <span className="px-2 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant font-label-sm text-[10px] uppercase tracking-wider">
-                      {conv.status === 'limit_reached' ? (
-                        <Link href={`/dashboard/billing`} style={{ color: "red", fontWeight: "bold", textDecoration: "none" }}>Paused — Limit Reached</Link>
-                      ) : conv.status === 'ai_handling' ? 'AI Handled' : conv.status === 'needs_human' ? 'Needs You' : conv.status === 'resolved_pending_feedback' ? 'Awaiting Feedback' : 'Manual'}
-                    </span>
-                    <span className={`px-2 py-0.5 rounded-full font-label-sm text-[10px] uppercase tracking-wider ${conv.channel === 'whatsapp' ? 'bg-[#dcf8c6] text-[#075e54]' : 'bg-[#e1f5fe] text-[#0277bd]'}`}>
-                      {conv.channel}
-                    </span>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-      </section>
-
-      {/* Main Content Area */}
-      <section className={`flex-1 flex flex-col bg-background h-full relative ${!activeConversation ? 'hidden md:flex' : 'flex'}`}>
-        {activeConversation ? (
-          <>
-            {/* Chat Header */}
-            <header className="h-16 px-md flex items-center justify-between border-b border-secondary-container bg-surface/80 backdrop-blur-sm z-10">
-              <div className="flex items-center gap-md">
-                <button 
-                  onClick={() => setActiveConversation(null)}
-                  className="md:hidden p-2 -ml-2 text-on-surface-variant hover:text-primary transition-colors"
-                >
-                  <span className="material-symbols-outlined">arrow_back</span>
-                </button>
-                <div className="w-10 h-10 rounded-full bg-surface-container-high flex items-center justify-center text-on-surface">
-                  <span className="material-symbols-outlined text-[20px]">person</span>
-                </div>
-                <div>
-                  <h2 className="font-headline-md text-[18px] font-semibold text-on-surface">
-                    {activeConversation.customer_name || activeConversation.customer_identifier}
-                  </h2>
-                    <p className="font-label-sm text-label-sm text-on-surface-variant flex items-center gap-1">
-                      <span className={`w-2 h-2 rounded-full ${activeConversation.status === 'ai_handling' ? 'bg-primary' : activeConversation.status === 'limit_reached' ? 'bg-red-500' : 'bg-on-surface-variant'} inline-block`}></span> 
-                      {activeConversation.status === 'limit_reached' ? (
-                        <Link href={`/dashboard/billing`} style={{ color: "red", fontWeight: "bold", textDecoration: "none" }}>Paused — Limit Reached</Link>
-                      ) : activeConversation.status === 'ai_handling' ? 'AI Agent Active' : activeConversation.status === 'needs_human' ? 'Needs You' : activeConversation.status === 'resolved_pending_feedback' ? 'Awaiting Feedback' : 'Manual Mode'} on {activeConversation.channel === 'whatsapp' ? 'WhatsApp' : 'Telegram'}
-                    </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-sm">
-                <button 
-                  onClick={() => updateConversationStatus(activeConversation.id, activeConversation.status === 'ai_handling' ? 'manual' : 'ai_handling')}
-                  className={`flex items-center gap-2 px-3 py-1.5 rounded-full border text-sm font-medium transition-colors ${
-                    activeConversation.status === 'ai_handling'
-                      ? 'border-primary text-primary hover:bg-primary/5'
-                      : 'border-secondary-container text-on-surface-variant hover:bg-surface-container'
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[18px]">
-                    {activeConversation.status === 'ai_handling' ? 'smart_toy' : 'person'}
+        {list.error && <p className="border-b border-line bg-coral-tint px-3 py-2 text-xs text-ink" role="status">Couldn&apos;t refresh. Retrying…</p>}
+        <ul className="min-h-0 flex-1 divide-y divide-line overflow-y-auto">
+          {shown.length === 0 && <li className="px-4 py-10 text-center text-sm text-slate">Nothing here.</li>}
+          {shown.map((c) => (
+            <li key={c.id}>
+              <button
+                type="button"
+                onClick={() => select(c.id)}
+                aria-current={c.id === selectedId ? "true" : undefined}
+                className={`flex w-full gap-3 px-4 py-3 text-left hover:bg-warm ${c.id === selectedId ? "bg-warm" : ""}`}
+              >
+                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${c.is_unread ? "bg-coral" : "bg-transparent"}`} aria-label={c.is_unread ? "Unread" : undefined} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2">
+                    <span className={`truncate text-sm ${c.is_unread ? "font-semibold text-ink" : "font-medium text-ink"}`}>{customerName(c)}</span>
+                    <span className="shrink-0 text-xs text-slate">{timeAgo(c.last_activity_at)}</span>
                   </span>
-                  {activeConversation.status === 'ai_handling' ? 'AI Enabled' : 'AI Disabled'}
-                </button>
-                <button className="p-2 rounded-lg hover:bg-surface-container-high text-on-surface-variant transition-colors"><span className="material-symbols-outlined">search</span></button>
-                <button className="p-2 rounded-lg hover:bg-surface-container-high text-on-surface-variant transition-colors"><span className="material-symbols-outlined">more_vert</span></button>
-              </div>
-            </header>
-
-            {/* Messages Canvas */}
-            <div className="flex-1 overflow-y-auto custom-scrollbar p-md flex flex-col gap-lg w-full max-w-[container-max] mx-auto">
-              {messages.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-on-surface-variant font-body-md">
-                  No messages yet.
-                </div>
-              ) : (
-                messages.map((msg, idx) => {
-                  const isBusiness = msg.sender_type === 'ai' || msg.sender_type === 'human';
-                  return (
-                    <div key={msg.id} className={`flex flex-col gap-xs max-w-[85%] ${isBusiness ? 'self-end items-end' : 'self-start'}`}>
-                      <div className={`flex items-end gap-2 ${isBusiness ? 'flex-row-reverse' : ''}`}>
-                        {isBusiness ? (
-                          <div className="w-8 h-8 rounded-full bg-primary-container flex items-center justify-center mb-1">
-                            <span className="material-symbols-outlined text-on-primary-container text-[18px]">
-                              {msg.sender_type === 'ai' ? 'smart_toy' : 'person'}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="w-8 h-8 rounded-full bg-surface-container-high flex items-center justify-center mb-1">
-                            <span className="material-symbols-outlined text-on-surface text-[18px]">person</span>
-                          </div>
-                        )}
-                        
-                        <div className={`p-4 rounded-2xl shadow-[0_4px_20px_-5px_rgba(0,0,0,0.02)] ${
-                          isBusiness 
-                            ? 'bg-surface-container-low rounded-br-sm border border-secondary-container' 
-                            : 'bg-surface-container-lowest border border-secondary-container rounded-bl-sm'
-                        }`}>
-                          <p className="font-body-md text-body-md text-on-surface leading-relaxed whitespace-pre-wrap">
-                            {msg.content}
-                          </p>
-                        </div>
-                      </div>
-                      <span className={`font-label-sm text-[11px] text-on-surface-variant ${isBusiness ? 'mr-10' : 'ml-10'}`}>
-                        {format(new Date(msg.created_at), 'HH:mm')} {isBusiness ? `• ${msg.sender_type === 'ai' ? 'AI Assistant' : 'You'}` : ''}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-              <div ref={messagesEndRef} />
-            </div>
-
-            {/* Input Area */}
-            <div className="p-md bg-background w-full max-w-[container-max] mx-auto">
-              <div className="relative flex items-end gap-2 bg-surface-container-lowest border border-secondary-container rounded-xl p-2 shadow-[0_4px_20px_-5px_rgba(0,0,0,0.04)] focus-within:border-primary focus-within:ring-1 focus-within:ring-primary/20 transition-all duration-200">
-                <button className="p-2 text-on-surface-variant hover:text-primary transition-colors self-end mb-1 cursor-not-allowed" disabled>
-                  <span className="material-symbols-outlined">attach_file</span>
-                </button>
-                <textarea 
-                  className="w-full bg-transparent border-none focus:ring-0 resize-none max-h-32 min-h-[44px] py-3 font-body-md text-body-md text-on-surface placeholder-on-surface-variant custom-scrollbar" 
-                  placeholder="Type your reply..." 
-                  rows={1}
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      sendMessage();
-                    }
-                  }}
-                  disabled={isSending}
-                ></textarea>
-                <button 
-                  className={`p-3 rounded-lg self-end flex items-center justify-center transition-colors ${
-                    replyText.trim() && !isSending 
-                      ? 'bg-primary text-on-primary hover:bg-primary/90' 
-                      : 'bg-surface-container text-on-surface-variant cursor-not-allowed'
-                  }`}
-                  onClick={sendMessage}
-                  disabled={!replyText.trim() || isSending}
-                >
-                  <span className="material-symbols-outlined" style={{ fontVariationSettings: "'FILL' 1" }}>
-                    {isSending ? 'hourglass_empty' : 'send'}
+                  <span className="mt-0.5 block truncate text-xs text-slate">
+                    {c.last_sender === "ai" ? "Agent: " : c.last_sender === "human" ? "You: " : ""}
+                    {c.last_message ?? "No messages"}
                   </span>
-                </button>
-              </div>
-              <div className="flex justify-between items-center mt-2 px-1">
-                <span className="font-label-sm text-[11px] text-on-surface-variant flex items-center gap-1">
-                  <span className="material-symbols-outlined text-[14px]">info</span> You are replying manually as the owner.
+                  <span className="mt-1 flex items-center gap-2 text-xs text-slate">
+                    {c.channel === "whatsapp" ? <MessageCircle className="h-3.5 w-3.5" aria-hidden /> : <Send className="h-3.5 w-3.5" aria-hidden />}
+                    {channelLabel(c.channel)}
+                    {(c.status === "needs_human" || c.status === "limit_reached") && <Badge tone="attention">{conversationStatus[c.status].label}</Badge>}
+                  </span>
                 </span>
-              </div>
-            </div>
-          </>
-        ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-on-surface-variant">
-            <span className="material-symbols-outlined text-[48px] mb-4 opacity-20">chat</span>
-            <p className="font-body-md">Select a conversation to view</p>
-          </div>
-        )}
+              </button>
+            </li>
+          ))}
+        </ul>
       </section>
+
+      {/* Thread + customer panel */}
+      {selectedId ? (
+        selected ? (
+          <Thread
+            key={selected.id}
+            businessId={id}
+            conversation={selected}
+            onBack={() => select(null)}
+            onChanged={(patch) => {
+              mutateList((all) => all.map((c) => (c.id === selected.id ? { ...c, ...patch } : c)));
+              refreshList();
+            }}
+          />
+        ) : (
+          <div className="flex-1 p-6">
+            <NotFoundState what="conversation" />
+          </div>
+        )
+      ) : (
+        <div className="hidden flex-1 items-center justify-center text-sm text-slate lg:flex">Choose a conversation to read it.</div>
+      )}
+    </div>
+  );
+}
+
+function Thread({
+  businessId,
+  conversation: c,
+  onBack,
+  onChanged,
+}: {
+  businessId: string;
+  conversation: Conversation;
+  onBack: () => void;
+  onChanged: (patch: Partial<Conversation>) => void;
+}) {
+  const loadMessages = useCallback(() => api<Message[]>(`/conversations/${c.id}/messages`), [c.id]);
+  const [messages, refreshMessages] = usePoll(loadMessages, 4000);
+  const [draft, setDraft] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [statusBusy, setStatusBusy] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+  const count = messages.data?.length ?? 0;
+
+  // Opening a conversation marks it read.
+  useEffect(() => {
+    if (c.is_unread)
+      api(`/conversations/${c.id}/read`, { method: "PUT" }).then(() => {
+        onChanged({ is_unread: false });
+        // Lets the sidebar's Inbox badge update (AppFrame listens for this).
+        window.dispatchEvent(new Event("forr:inbox-changed"));
+      }, () => undefined);
+    // Only when the conversation (or its unread flag) changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c.id, c.is_unread]);
+
+  // Keep the newest message in view.
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [count]);
+
+  async function setStatus(status: string) {
+    setStatusBusy(true);
+    setError("");
+    try {
+      await api(`/conversations/${c.id}/status`, { method: "PUT", json: { status } });
+      onChanged({ status });
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setStatusBusy(false);
+    }
+  }
+
+  async function send(e?: React.FormEvent) {
+    e?.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    setSending(true);
+    setError("");
+    try {
+      // Replying takes over from the AI, so it doesn't answer at the same time.
+      if (c.status === "ai_handling") {
+        await api(`/conversations/${c.id}/status`, { method: "PUT", json: { status: "manual" } });
+        onChanged({ status: "manual" });
+      }
+      await api(`/conversations/${c.id}/messages`, { method: "POST", json: { content: text } });
+      setDraft("");
+      refreshMessages();
+      onChanged({ last_message: text, last_sender: "human" });
+    } catch (err) {
+      setError(`Not sent: ${errorText(err)}`);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const status = conversationStatus[c.status] ?? { label: c.status, tone: "muted" as const };
+  const aiActive = c.status === "ai_handling";
+  const resolved = c.status === "resolved" || c.status === "resolved_pending_feedback";
+
+  return (
+    <>
+      <section className="flex min-w-0 flex-1 flex-col" aria-label={`Conversation with ${customerName(c)}`}>
+        <header className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3">
+          <button type="button" onClick={onBack} className="rounded-lg p-1 text-slate hover:bg-mist lg:hidden" aria-label="Back to conversations">
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold text-ink">{customerName(c)}</p>
+            <p className="flex items-center gap-2 text-xs text-slate">
+              {channelLabel(c.channel)} <Badge tone={status.tone}>{status.label}</Badge>
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {aiActive ? (
+              <button type="button" disabled={statusBusy} onClick={() => setStatus("manual")} className={buttonClass.secondary}>
+                <Hand className="h-4 w-4" aria-hidden /> Take over from AI
+              </button>
+            ) : (
+              <button type="button" disabled={statusBusy} onClick={() => setStatus("ai_handling")} className={buttonClass.secondary}>
+                <Bot className="h-4 w-4" aria-hidden /> Hand back to AI
+              </button>
+            )}
+            {!resolved && (
+              <button type="button" disabled={statusBusy} onClick={() => setStatus("resolved")} className={buttonClass.secondary}>
+                <CheckCheck className="h-4 w-4" aria-hidden /> Mark resolved
+              </button>
+            )}
+          </div>
+        </header>
+
+        {c.status === "limit_reached" && (
+          <p className="border-b border-line bg-coral-tint px-4 py-2 text-sm text-ink">
+            The agent is paused for this customer because the plan limit is reached.{" "}
+            <Link href={businessPath(businessId, "billing")} className="font-medium text-coral-hover underline">
+              Upgrade plan
+            </Link>
+          </p>
+        )}
+
+        <div className="min-h-0 flex-1 overflow-y-auto bg-mist/50 px-4 py-4">
+          {messages.loading ? (
+            <div className="space-y-3">
+              <Skeleton className="h-12 w-2/3" />
+              <Skeleton className="ml-auto h-12 w-1/2" />
+            </div>
+          ) : messages.error && !messages.data ? (
+            <ErrorState message={messages.error} onRetry={refreshMessages} />
+          ) : (
+            <ol className="space-y-3">
+              {(messages.data ?? []).map((m) => (
+                <li key={m.id} className={`flex ${m.sender_type === "customer" ? "justify-start" : "justify-end"}`}>
+                  <div
+                    className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm leading-relaxed ${
+                      m.sender_type === "customer" ? "rounded-bl-sm bg-white text-ink" : m.sender_type === "ai" ? "rounded-br-sm bg-ink text-white" : "rounded-br-sm bg-coral text-white"
+                    }`}
+                  >
+                    <p className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold opacity-75">
+                      {m.sender_type === "customer" ? <UserRound className="h-3 w-3" aria-hidden /> : m.sender_type === "ai" ? <Bot className="h-3 w-3" aria-hidden /> : null}
+                      {m.sender_type === "customer" ? customerName(c) : m.sender_type === "ai" ? "AI agent" : "You"} ·{" "}
+                      {new Date(m.created_at).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}
+                    </p>
+                    <p className="whitespace-pre-wrap">{m.content}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+          <div ref={bottom} />
+        </div>
+
+        <form onSubmit={send} className="border-t border-line p-3">
+          {error && (
+            <p className="mb-2 rounded-lg bg-error-container px-3 py-2 text-sm text-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="flex items-end gap-2">
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+              rows={2}
+              placeholder={aiActive ? "Write a reply (this takes over from the AI)…" : "Write a reply…"}
+              aria-label="Reply"
+              className="min-h-[2.75rem] flex-1 resize-none rounded-lg border-line text-sm focus:border-coral focus:ring-coral"
+            />
+            <button type="submit" disabled={sending || !draft.trim()} className={buttonClass.primary} aria-label="Send reply">
+              <SendHorizontal className="h-4 w-4" aria-hidden />
+              <span className="hidden sm:inline">{sending ? "Sending…" : "Send"}</span>
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-slate">Enter to send, Shift + Enter for a new line.</p>
+        </form>
+      </section>
+
+      <aside className="hidden w-72 shrink-0 border-l border-line p-5 xl:block" aria-label="Customer details">
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate">Customer</p>
+        <p className="mt-2 font-semibold text-ink">{customerName(c)}</p>
+        <dl className="mt-4 space-y-3 text-sm">
+          <div>
+            <dt className="text-xs text-slate">Channel</dt>
+            <dd className="text-ink">{channelLabel(c.channel)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate">{c.channel === "whatsapp" ? "Phone" : "Telegram chat ID"}</dt>
+            <dd className="break-all text-ink">{c.customer_identifier.replace(/^whatsapp:/, "")}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate">First message</dt>
+            <dd className="text-ink">{new Date(c.created_at).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-slate">Who&apos;s replying</dt>
+            <dd className="text-ink">{aiActive ? "AI agent" : resolved ? "Nobody (resolved)" : "You"}</dd>
+          </div>
+        </dl>
+        {resolved && (
+          <button type="button" onClick={() => setStatus("ai_handling")} disabled={statusBusy} className={`${buttonClass.secondary} mt-6 w-full`}>
+            <RotateCcw className="h-4 w-4" aria-hidden /> Reopen
+          </button>
+        )}
+      </aside>
+    </>
+  );
+}
+
+function InboxSkeleton() {
+  return (
+    <div className="flex min-h-0 flex-1" role="status" aria-label="Loading">
+      <div className="w-full space-y-3 border-r border-line p-4 lg:w-80">
+        {Array.from({ length: 6 }, (_, i) => (
+          <Skeleton key={i} className="h-14" />
+        ))}
+      </div>
+      <div className="hidden flex-1 p-6 lg:block">
+        <Skeleton className="h-full" />
+      </div>
     </div>
   );
 }

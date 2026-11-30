@@ -8,13 +8,15 @@ import openpyxl
 import io
 
 from app.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_active_user
 from app.models.user import User
 from app.models.business import Business
 from app.models.product import Product
 from app.schemas.product import ProductCreate, ProductRead, ProductUpdate
 
 router = APIRouter()
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # AI sheet guardrail: file size limit
 
 async def get_user_business(business_id: UUID, current_user: User, db: AsyncSession) -> Business:
     result = await db.execute(
@@ -33,21 +35,24 @@ async def parse_upload(
     business_id: UUID,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     await get_user_business(business_id, current_user, db)
     
     contents = await file.read()
+    if len(contents) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="That file is over 5 MB. Split it into smaller files and upload them one at a time.")
+    filename = (file.filename or "").lower()
     data = []
     headers = []
     
     try:
-        if file.filename.endswith(".csv"):
+        if filename.endswith(".csv"):
             text = contents.decode("utf-8-sig")
             reader = csv.DictReader(io.StringIO(text))
             headers = reader.fieldnames or []
             data = [row for row in reader]
-        elif file.filename.endswith(".xlsx"):
+        elif filename.endswith(".xlsx"):
             wb = openpyxl.load_workbook(filename=io.BytesIO(contents), data_only=True)
             sheet = wb.active
             rows = list(sheet.iter_rows(values_only=True))
@@ -55,7 +60,7 @@ async def parse_upload(
                 headers = [str(h) if h is not None else "" for h in rows[0]]
                 for row in rows[1:]:
                     data.append({headers[i]: (row[i] if row[i] is not None else "") for i in range(len(headers))})
-        elif file.filename.endswith(".pdf"):
+        elif filename.endswith(".pdf"):
             import pdfplumber
             from app.services.llm_parser import parse_text_with_llm
             with pdfplumber.open(io.BytesIO(contents)) as pdf:
@@ -66,7 +71,7 @@ async def parse_upload(
             headers = ["name", "price", "description", "quantity", "category"]
             return {"headers": headers, "data": products}
             
-        elif file.filename.endswith(".docx"):
+        elif filename.endswith(".docx"):
             import docx
             from app.services.llm_parser import parse_text_with_llm
             doc = docx.Document(io.BytesIO(contents))
@@ -79,8 +84,10 @@ async def parse_upload(
             
         else:
             raise HTTPException(status_code=400, detail="Unsupported file format. Please upload .csv, .xlsx, .pdf, or .docx")
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Error parsing file: {str(e)}")
+        raise HTTPException(status_code=400, detail=f"We couldn't read that file: {str(e)}")
         
     return {"headers": headers, "data": data}
 
@@ -89,7 +96,7 @@ async def bulk_create_products(
     business_id: UUID,
     products_in: List[ProductCreate],
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     await get_user_business(business_id, current_user, db)
     
@@ -99,7 +106,6 @@ async def bulk_create_products(
             **p.model_dump(),
             business_id=business_id,
         )
-        prod.status = "draft"
         new_products.append(prod)
         
     db.add_all(new_products)
@@ -112,7 +118,7 @@ async def create_product(
     business_id: UUID,
     product_in: ProductCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     await get_user_business(business_id, current_user, db)
     product = Product(
@@ -128,7 +134,7 @@ async def create_product(
 async def read_products(
     business_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     await get_user_business(business_id, current_user, db)
     result = await db.execute(
@@ -142,7 +148,7 @@ async def update_product(
     product_id: UUID,
     product_in: ProductUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     await get_user_business(business_id, current_user, db)
     
@@ -169,7 +175,7 @@ async def delete_product(
     business_id: UUID,
     product_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     await get_user_business(business_id, current_user, db)
     

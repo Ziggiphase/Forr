@@ -1,25 +1,19 @@
 import type { Metadata } from "next";
+import { Inter, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
+const serif = Instrument_Serif({ subsets: ["latin"], weight: "400", variable: "--font-serif" });
+
 export const metadata: Metadata = {
-  title: "Forr",
-  description: "AI-powered business communication platform",
+  title: { default: "Forr: AI sales agent for WhatsApp and Telegram", template: "%s · Forr" },
+  description: "Let an AI agent answer customers and take orders on WhatsApp and Telegram.",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <head>
-        <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap" rel="stylesheet" />
-      </head>
-      <body className="min-h-screen w-full flex overflow-hidden text-on-surface bg-background">
-        {children}
-      </body>
+    <html lang="en" className={`${inter.variable} ${serif.variable}`}>
+      <body className="min-h-screen">{children}</body>
     </html>
   );
 }
