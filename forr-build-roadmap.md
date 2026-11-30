@@ -2,7 +2,7 @@
 
 **How this works:** Each phase has a goal, concrete steps, and a "confirm before moving on" checklist. Don't start the next phase until the current one is fully checked off. That's the whole point of working this way with an AI coding assistant — small, verified increments instead of one giant prompt that quietly breaks something in the middle.
 
-## Where things stand (24 Nov 2026)
+## Where things stand (30 Nov 2026)
 
 Each item below was checked against the code, not by running the app. Key: `[x]` done · `[~]` partly done · `[ ]` not done. A **Status** note under an item says what's missing and which step of Phase 12 fixes it.
 
@@ -21,10 +21,10 @@ Each item below was checked against the code, not by running the app. Key: `[x]`
 | 10 — Billing | Mostly done; no renewal, and the payment webhook isn't verified |
 | 10b — B2C checkout | Built early without the decision being made; payments never get marked as paid |
 | 11 — Finish the shell | Mostly done |
-| **12 — Stabilise** | **Next.** New phase: fix what's built before adding anything new |
+| 12 — Stabilise | 12a, 12b, 12c, 12e done (two items partly); 12d absorbed into the frontend revamp |
 | 13 — Production-ready | New phase, after 12: deploy, message queue, money and data fixes, CI, Paystack Subscriptions, safer auth, agent tests, monitoring |
 
-**Next up: Phase 12 (12a → 12f), then Phase 13 (13a → 13h).** Don't start new features until it's checked off.
+**Next up: the frontend revamp (Site Blueprint build steps, which also finish 12d), then Phase 13 (13a → 13h).**
 
 **Design system note:** once you have a locked design system (`DESIGN.md` + a reference implementation like `code.html`), attach both to *every* UI-related task you give Antigravity — Phase 8's Inbox, Phase 9's analytics dashboard, Phase 11's shell polish, any restyle. The roadmap's checklist items describe *what* to build, not the actual colors/tokens/components — those live only in the design files, and starting a task from the roadmap text alone (without re-attaching them) is what caused the styling regression once already.
 
@@ -330,60 +330,64 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 **Ground rule for every task from here:** the coding assistant edits files directly. No `scratch*.py` / `.ps1` scripts that rewrite files by find-and-replace, which is where the clutter and the broken `"""` escapes came from.
 
 **12a — Security (do first)**
-- [ ] **Paystack webhook** (`api/billing.py`): check the `x-paystack-signature` header (an HMAC-SHA512 of the *raw* request body made with `PAYSTACK_SECRET_KEY`) and reject anything that doesn't match. Right now anyone can POST a fake `charge.success` and upgrade any business for free.
-- [ ] **Twilio webhook** (`api/webhooks.py`): check `X-Twilio-Signature` with Twilio's `RequestValidator` and the business's decrypted auth token. Build the URL being checked from a new `PUBLIC_BASE_URL` env var (your ngrok domain), not from `request.url`. The localhost-vs-ngrok mismatch is why this was skipped before.
-- [ ] **JWT secret** (`core/security.py`): the code looks up `settings.secret_key` (lowercase), which doesn't exist, so every token is signed with the hardcoded fallback that's committed to git. Read `settings.SECRET_KEY`, delete the fallback, and put a freshly generated secret in `.env`.
-- [ ] **Email verification token** (`api/auth.py`): the link uses the user's ID as the token. Replace it with a signed token that expires (e.g. a JWT with `purpose: "verify"` and a 24h expiry).
-- [ ] **Checkout amount** (`services/agent.py`): the AI decides `amount_ngn` itself, so a customer could talk it into a lower price. Change the `generate_payment_link` tool to take product ID(s) and quantity, and work out the total on the server from the catalogue.
+- [x] **Paystack webhook** (`api/billing.py`): check the `x-paystack-signature` header (an HMAC-SHA512 of the *raw* request body made with `PAYSTACK_SECRET_KEY`) and reject anything that doesn't match. Right now anyone can POST a fake `charge.success` and upgrade any business for free.
+- [x] **Twilio webhook** (`api/webhooks.py`): check `X-Twilio-Signature` with Twilio's `RequestValidator` and the business's decrypted auth token. Build the URL being checked from a new `PUBLIC_BASE_URL` env var (your ngrok domain), not from `request.url`. The localhost-vs-ngrok mismatch is why this was skipped before.
+- [x] **JWT secret** (`core/security.py`): the code looks up `settings.secret_key` (lowercase), which doesn't exist, so every token is signed with the hardcoded fallback that's committed to git. Read `settings.SECRET_KEY`, delete the fallback, and put a freshly generated secret in `.env`.
+- [x] **Email verification token** (`api/auth.py`): the link uses the user's ID as the token. Replace it with a signed token that expires (e.g. a JWT with `purpose: "verify"` and a 24h expiry).
+- [x] **Checkout amount** (`services/agent.py`): the AI decides `amount_ngn` itself, so a customer could talk it into a lower price. Change the `generate_payment_link` tool to take product ID(s) and quantity, and work out the total on the server from the catalogue.
 
 **✅ Confirm 12a before moving on:** a `curl` POST to each webhook with no signature or a wrong one gets rejected. A real Paystack test-mode payment still upgrades the business. Sandbox WhatsApp messages still arrive. Old login tokens stop working and a fresh login works. A verification link works once and stops working after it expires. Asking the AI for a discount doesn't change the checkout amount.
 
 **12b — Agent, inbox and billing bugs**
-- [ ] **Conversation memory:** pass the last 10–20 messages of the conversation to Groq along with the new one. Today each reply only sees the latest message.
-- [ ] **Feedback dead end:** if a customer replies with anything other than 👍/👎 while the conversation is `resolved_pending_feedback`, the AI never replies to them again. Treat any other reply as a new question: set the status back to `ai_handling` and answer it.
-- [ ] Save the 👍/👎 reply and the "Thank you for your feedback!" message to the message history, so they show up in the Inbox.
-- [ ] Give `resolved_pending_feedback` its own Inbox label (e.g. "Awaiting feedback") instead of showing "Manual".
-- [ ] **Escalation:** when the agent calls `escalate_to_human`, send the customer a short holding message (e.g. "Let me get someone from the team to help with that"). Right now they hear nothing.
-- [ ] **Business-wide Agent Mode switch** (the missing half of 8c): one on/off toggle per business. When it's off, every new message goes to "Needs You" / manual.
-- [ ] **Resume after upgrade:** when the Paystack webhook confirms an upgrade, move that business's `limit_reached` conversations back to `ai_handling`.
-- [ ] **Limit email:** send the "limit reached" email once per billing period, not again for every new conversation past the limit.
-- [ ] **B2C payments:** handle `charge.success` / failed events for checkout links in the Paystack webhook and update the `payments` row. Today they stay `pending` forever, which also blocks 9b.
-- [ ] **WhatsApp replies:** XML-escape the reply text before putting it inside `<Message>`. An `&` or `<` in a reply currently breaks the response.
-- [ ] **Uploads:** parse `.xls` or stop accepting it (the upload box allows it; the backend rejects it).
-- [ ] Remove the dead `llama3-8b-8192` fallback in `agent.py`.
+- [x] **Conversation memory:** pass the last 10–20 messages of the conversation to Groq along with the new one. Today each reply only sees the latest message.
+- [x] **Feedback dead end:** if a customer replies with anything other than 👍/👎 while the conversation is `resolved_pending_feedback`, the AI never replies to them again. Treat any other reply as a new question: set the status back to `ai_handling` and answer it.
+- [x] Save the 👍/👎 reply and the "Thank you for your feedback!" message to the message history, so they show up in the Inbox.
+- [x] Give `resolved_pending_feedback` its own Inbox label (e.g. "Awaiting feedback") instead of showing "Manual".
+- [x] **Escalation:** when the agent calls `escalate_to_human`, send the customer a short holding message (e.g. "Let me get someone from the team to help with that"). Right now they hear nothing.
+- [x] **Business-wide Agent Mode switch** (the missing half of 8c): one on/off toggle per business. When it's off, every new message goes to "Needs You" / manual.
+- [x] **Resume after upgrade:** when the Paystack webhook confirms an upgrade, move that business's `limit_reached` conversations back to `ai_handling`.
+- [x] **Limit email:** send the "limit reached" email once per billing period, not again for every new conversation past the limit.
+- [~] **B2C payments:** handle `charge.success` / failed events for checkout links in the Paystack webhook and update the `payments` row. Today they stay `pending` forever, which also blocks 9b.
+  **Status:** success events mark checkout payments paid; failed payments are not handled yet (Paystack sends few failure webhooks, so the Receipt page should verify with Paystack instead). Carried into the revamp's Checkout step.
+- [x] **WhatsApp replies:** XML-escape the reply text before putting it inside `<Message>`. An `&` or `<` in a reply currently breaks the response.
+- [x] **Uploads:** parse `.xls` or stop accepting it (the upload box allows it; the backend rejects it).
+- [x] Remove the dead `llama3-8b-8192` fallback in `agent.py`.
 
 **✅ Confirm 12b before moving on:** in a real Telegram chat, ask about a product and then send "how much is it?". The answer should use the first message. Say "thanks", get the 👍/👎 prompt, reply with a new question instead, and confirm the AI answers. Ask something off-catalogue and confirm the customer gets the holding message and the Inbox shows "Needs You". Turn the business-wide Agent Mode off and confirm the AI stays quiet. Push a test business past its limit, upgrade in Paystack test mode, and confirm the AI resumes without flipping anything by hand. Pay one checkout link in test mode and confirm its row says `success`. A WhatsApp reply containing `&` arrives intact.
 
 **12c — Housekeeping (no behaviour change)**
-- [ ] Delete `scratch*.py`, `scratch*.ps1`, `fix.py`, `write_billing.py` and `append_ifosiwewe.py` (root), and `backend/scratch*.py`. Add `scratch*` to `.gitignore`.
-- [ ] Move `backend/test_*.py` into `backend/tests/` and make them run with `pytest`.
-- [ ] **One `.env`:** there's a root `.env` (read by `config.py`) and a `backend/.env` (read through `os.getenv`). Put every setting in `Settings` in `config.py`, read it from one file, and make `.env.example` list every key with empty values: `DATABASE_URL`, `SECRET_KEY`, `DEBUG`, `GROQ_API_KEY`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_PUBLIC_KEY`, `SMTP_USER`, `SMTP_PASS`, `ENCRYPTION_KEY`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `PUBLIC_BASE_URL`.
-- [ ] Remove `Base.metadata.create_all` from startup in `main.py`, so Alembic is the only thing that changes the database.
-- [ ] **One source of truth for tier limits:** they're currently written separately in `agent.py`, `Business.conversation_limit` and billing's `TIERS`.
-- [ ] The products API uses `get_current_user`; switch to `get_current_active_user`, like every other route.
+- [x] Delete `scratch*.py`, `scratch*.ps1`, `fix.py`, `write_billing.py` and `append_ifosiwewe.py` (root), and `backend/scratch*.py`. Add `scratch*` to `.gitignore`.
+- [~] Move `backend/test_*.py` into `backend/tests/` and make them run with `pytest`.
+  **Status:** moved to `backend/scripts/manual_checks/` as hand-run scripts (they need a live server and real keys), so `pytest` no longer trips over them. Rewriting the useful ones as real tests is still open.
+- [x] **One `.env`:** there's a root `.env` (read by `config.py`) and a `backend/.env` (read through `os.getenv`). Put every setting in `Settings` in `config.py`, read it from one file, and make `.env.example` list every key with empty values: `DATABASE_URL`, `SECRET_KEY`, `DEBUG`, `GROQ_API_KEY`, `PAYSTACK_SECRET_KEY`, `PAYSTACK_PUBLIC_KEY`, `SMTP_USER`, `SMTP_PASS`, `ENCRYPTION_KEY`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `PUBLIC_BASE_URL`.
+- [x] Remove `Base.metadata.create_all` from startup in `main.py`, so Alembic is the only thing that changes the database.
+- [x] **One source of truth for tier limits:** they're currently written separately in `agent.py`, `Business.conversation_limit` and billing's `TIERS`.
+- [x] The products API uses `get_current_user`; switch to `get_current_active_user`, like every other route.
 
 **✅ Confirm 12c before moving on:** from a fresh clone, fill in `.env` from `.env.example`, then run `docker-compose up -d` and `alembic upgrade head`, start the backend and the frontend, and confirm everything works as before. `pytest` passes.
 
-**12d — Frontend refactor** *(attach `DESIGN.md` + `code.html` to this task; find them first)*
+**12d — Frontend refactor** *(absorbed into the frontend revamp: the Site Blueprint's build steps finish these items, on branch `revamp/skeleton` onwards)*
 - [ ] Split `dashboard/businesses/[id]/page.tsx` (881 lines; Catalogue, Agent, Payments and Settings tabs all in one file) into separate routes or components.
 - [ ] Replace the inline `style={{…}}` objects (dashboard layout, business page, billing page) with the design system's Tailwind tokens.
-- [ ] Make the header's AI status indicator real instead of the hardcoded "○ AI Offline".
+- [x] Make the header's AI status indicator real instead of the hardcoded "○ AI Offline".
+  **Status:** the placeholder is gone: the new app frame (revamp skeleton) has no fake status. A real agent status belongs on the Overview page.
 - [ ] Wire the Inbox filter button to a channel filter, or remove it.
-- [ ] Choose one place for editing the profile. Today the Profile page is read-only and editing lives in Settings.
+- [x] Choose one place for editing the profile. Today the Profile page is read-only and editing lives in Settings.
+  **Status:** one Account page (`/dashboard/account`); `/dashboard/profile` and `/dashboard/settings` redirect to it.
 - [ ] Add one shared API helper (attach the token, log out on 401) instead of repeating `Cookies.get("access_token")` in every page.
 
 **✅ Confirm 12d before moving on:** every page works exactly as before and matches the design system. The Inbox still stacks on mobile, and nothing reverted to unstyled.
 
 **12e — Docs**
-- [ ] Rewrite `CODEBASE_EXPLANATION.md` to match the real files. It currently describes `[id]/layout.tsx`, `products/`, `integrations/` and `tailwind.config.ts`, none of which exist.
-- [ ] `README.md`: update to React 19 / Next.js 16, and repair the broken characters (`???` emojis, `\\\ash` code fences, words missing their first letter, like "ackend").
-- [ ] Repair the same broken characters in `CODEBASE_EXPLANATION.md` and `ifosiwewe.md`.
-- [ ] `SPEC.md`: replace its old copy of the roadmap with a link to this file, so there's only one roadmap.
+- [x] Rewrite `CODEBASE_EXPLANATION.md` to match the real files. It currently describes `[id]/layout.tsx`, `products/`, `integrations/` and `tailwind.config.ts`, none of which exist.
+- [x] `README.md`: update to React 19 / Next.js 16, and repair the broken characters (`???` emojis, `\\\ash` code fences, words missing their first letter, like "ackend").
+- [x] Repair the same broken characters in `CODEBASE_EXPLANATION.md` and `ifosiwewe.md`.
+- [x] `SPEC.md`: replace its old copy of the roadmap with a link to this file, so there's only one roadmap.
 
 **✅ Confirm 12e before moving on:** someone new could set up and run the project using only the README, and every file the docs mention actually exists.
 
 **12f — Tick this roadmap**
-- [ ] Update the status table and checkboxes above to match what 12a–12e actually delivered.
+- [x] Update the status table and checkboxes above to match what 12a–12e actually delivered.
 
 **✅ Confirm Phase 12:** all of 12a–12f checked off, committed and pushed. Then start Phase 13.
 
