@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from typing import List
+
+import httpx
 from pydantic import BaseModel, Field
 from app.services.paystack import list_banks, resolve_account_number, create_subaccount
 from uuid import UUID
@@ -11,6 +13,7 @@ from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.business import Business
 from app.config import settings
+from app.core.encryption import encrypt_token
 from app.schemas.business import BusinessCreate, BusinessRead, BusinessAgentConfigUpdate, BusinessAgentModeUpdate
 
 router = APIRouter()
@@ -126,9 +129,6 @@ async def delete_business(
     return None
 
 
-from pydantic import BaseModel
-import httpx
-from app.core.encryption import encrypt_token
 
 class TelegramIntegration(BaseModel):
     token: str

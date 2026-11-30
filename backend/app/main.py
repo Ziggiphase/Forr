@@ -4,6 +4,22 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.services.telegram_poller import poll_telegram
+from app.api.auth import router as auth_router
+from app.api.users import router as users_router
+from app.api.businesses import router as businesses_router
+from app.api.products import router as products_router
+from app.api.webhooks import router as webhooks_router
+from app.api.inbox import router as inbox_router
+from app.api.analytics import router as analytics_router
+from app.api.billing import router as billing_router
+from app.api.notifications import router as notifications_router
+from app.api.search import router as search_router
+from app.api.contact import router as contact_router
+from app.api.overview import router as overview_router
+from app.api.orders import router as orders_router
+from app.api.pay import router as pay_router
+from app.api.agent_test import router as agent_test_router
+from app.api.admin import router as admin_router
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -30,22 +46,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from app.api.auth import router as auth_router
-from app.api.users import router as users_router
-from app.api.businesses import router as businesses_router
-from app.api.products import router as products_router
-from app.api.webhooks import router as webhooks_router
-from app.api.inbox import router as inbox_router
-from app.api.analytics import router as analytics_router
-from app.api.billing import router as billing_router
-from app.api.notifications import router as notifications_router
-from app.api.search import router as search_router
-from app.api.contact import router as contact_router
-from app.api.overview import router as overview_router
-from app.api.orders import router as orders_router
-from app.api.pay import router as pay_router
-from app.api.agent_test import router as agent_test_router
-from app.api.admin import router as admin_router
 
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(users_router, prefix="/api/v1/users", tags=["users"])

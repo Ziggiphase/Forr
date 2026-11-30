@@ -425,9 +425,12 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 **✅ Confirm 13c before moving on:** existing prices display unchanged after the migration. Two messages sent at the same moment both show up in token usage. An illegal status change (e.g. `limit_reached → resolved_pending_feedback`) gets rejected in a test.
 
 **13d — CI and core tests**
-- [ ] Add a GitHub Actions workflow that runs on every pull request: `ruff` + `pytest` (with a Postgres service) for the backend; `tsc --noEmit`, `eslint` and `next build` for the frontend.
-- [ ] Core tests: webhook signature checks, status transitions, the agent's tool flow (with Groq mocked), billing state changes, and ownership checks (user A can't read user B's business).
-- [ ] Protect the `main` branch: changes go through a pull request with green checks, including changes the AI assistant writes.
+- [x] Add a GitHub Actions workflow that runs on every pull request: `ruff` + `pytest` (with a Postgres service) for the backend; `tsc --noEmit`, `eslint` and `next build` for the frontend.
+  **Status:** `.github/workflows/ci.yml`: ruff + pytest against Postgres 16, and tsc, eslint, next build, on every pull request and push to main.
+- [x] Core tests: webhook signature checks, status transitions, the agent's tool flow (with Groq mocked), billing state changes, and ownership checks (user A can't read user B's business).
+  **Status:** agent tool flow with Groq stubbed (tests/integration/test_agent_tools.py) and an ownership sweep over 29 business routes (test_ownership.py), on top of the existing signature, status and billing tests. 125 tests in total.
+- [~] Protect the `main` branch: changes go through a pull request with green checks, including changes the AI assistant writes.
+  **Status:** waiting on the repo owner: turn it on in GitHub settings (Branches > Add rule for main > require a pull request and the CI checks).
 
 **✅ Confirm 13d before moving on:** open a pull request that deliberately breaks a test and watch CI block it, then fix it and watch it pass.
 
@@ -439,8 +442,10 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 **✅ Confirm 13e before moving on:** in Paystack test mode, subscribe, renew (using a short test-plan interval), fail a payment, and cancel. The database matches Paystack after each step, and replaying the same webhook changes nothing.
 
 **13f — Lighter signup, safer login**
-- [ ] Signup asks only for name, email and password. Make NIN, date of birth, gender, nationality, state, address and phone optional, and collect them only when a business sets up payouts (bank details / subaccount), where identity actually matters.
-- [ ] The backend sets the login token as an `httpOnly`, `Secure`, `SameSite=Lax` cookie (with a short-lived access token and a refresh token) instead of storing it with `js-cookie`, where any script on the page can read it.
+- [x] Signup asks only for name, email and password. Make NIN, date of birth, gender, nationality, state, address and phone optional, and collect them only when a business sets up payouts (bank details / subaccount), where identity actually matters.
+  **Status:** done in the revamp (Data sheet item 8); NIN etc. are no longer collected at all.
+- [x] The backend sets the login token as an `httpOnly`, `Secure`, `SameSite=Lax` cookie (with a short-lived access token and a refresh token) instead of storing it with `js-cookie`, where any script on the page can read it.
+  **Status:** done in the revamp: httpOnly access + refresh cookies, Secure when DEBUG=false.
 
 **✅ Confirm 13f before moving on:** a new user can sign up in under a minute. `document.cookie` in the browser console doesn't show the token. Payouts can't be set up until the identity details are filled in.
 

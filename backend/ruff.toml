@@ -1,0 +1,14 @@
+# Lint settings for the backend; CI runs `ruff check .` (roadmap 13d).
+target-version = "py312"
+line-length = 140
+extend-exclude = ["venv", "scripts/manual_checks"]
+
+[lint]
+# Ruff's defaults: syntax errors, undefined names, unused imports, comparisons and similar real bugs.
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+# Alembic adds the backend folder to the import path before importing the app.
+"alembic/env.py" = ["E402"]
+# Tests set environment variables (secrets, test database) before importing the app.
+"tests/**" = ["E402"]

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import or_, cast, String
+from sqlalchemy import or_
 
 from app.database import get_db
 from app.api.deps import get_current_active_user
@@ -45,7 +45,7 @@ async def global_search(
         all_b_ids = all_b_res.scalars().all()
         b_ids_for_children = all_b_ids
     
-    b_ids_for_children = b_ids if not 'all_b_ids' in locals() else all_b_ids
+    b_ids_for_children = b_ids if 'all_b_ids' not in locals() else all_b_ids
     
     if not b_ids_for_children:
         return {"businesses": [], "products": [], "conversations": []}

@@ -5,7 +5,6 @@ from sqlalchemy.future import select
 from app.database import async_session as async_session_maker
 from app.models.business import Business
 from app.core.encryption import decrypt_token
-from app.services.agent import generate_agent_response
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.WARNING) # So we can see warnings easily

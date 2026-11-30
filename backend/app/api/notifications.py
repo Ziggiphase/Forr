@@ -54,7 +54,7 @@ async def mark_all_read(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user)
 ):
-    query = select(Notification).where(Notification.user_id == current_user.id, Notification.is_read == False)
+    query = select(Notification).where(Notification.user_id == current_user.id, Notification.is_read.is_(False))
     result = await db.execute(query)
     unread = result.scalars().all()
     for n in unread:

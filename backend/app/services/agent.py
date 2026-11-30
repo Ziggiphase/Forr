@@ -286,15 +286,15 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
                         # The customer gets a Forr checkout link (order summary, then Paystack). Prices come
                         # from the catalogue via price_order above, never from the AI.
                         items = [
-                            {"product_id": l.product_id, "name": l.name, "quantity": l.quantity, "unit_price_kobo": l.unit_price_kobo}
-                            for l in order_lines
+                            {"product_id": line.product_id, "name": line.name, "quantity": line.quantity, "unit_price_kobo": line.unit_price_kobo}
+                            for line in order_lines
                         ]
                         async with async_session() as db:
                             order = create_order(business.id, conversation_id, customer_identifier, amount_kobo, items)
                             db.add(order)
                             await db.commit()
 
-                        summary = "\n".join(f"{l.quantity} x {l.name}: {format_naira(l.total_kobo)}" for l in order_lines)
+                        summary = "\n".join(f"{line.quantity} x {line.name}: {format_naira(line.total_kobo)}" for line in order_lines)
                         response_text = (
                             f"{summary}\nTotal: {format_naira(amount_kobo)}\n\n"
                             f"Pay securely here: {checkout_link(order.reference)}\nPayments are handled by Paystack."

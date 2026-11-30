@@ -1,4 +1,11 @@
+import asyncio
 import os
+import sys
+
+# The async Postgres driver needs the selector event loop on Windows (app/main.py sets it too,
+# but not every test imports app.main).
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 # Tests must never depend on (or leak) real secrets: set safe values before the app is imported.
 os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-0123456789"
