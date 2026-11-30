@@ -8,7 +8,6 @@ from datetime import datetime, timedelta, timezone
 from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
-from app.models.message import Message
 from app.models.payment import Payment
 from app.api.deps import get_current_active_user
 from app.models.user import User

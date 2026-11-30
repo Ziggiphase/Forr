@@ -90,7 +90,7 @@ async def test_suspending_is_audited_and_blocks_the_owner(business):
     assert client.post(f"/api/v1/admin/businesses/{business.id}/agent-off", json={"reason": "Spam complaints"}).status_code == 200
     async with async_session() as db:
         logs = (await db.execute(select(AuditLog).order_by(AuditLog.created_at))).scalars().all()
-        assert [(l.action, l.reason, l.actor_id) for l in logs] == [
+        assert [(log.action, log.reason, log.actor_id) for log in logs] == [
             ("suspend_user", "Fraud reports", admin.id),
             ("agent_off", "Spam complaints", admin.id),
         ]

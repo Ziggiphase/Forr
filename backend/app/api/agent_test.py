@@ -83,7 +83,7 @@ def describe_tool(name: str, arguments: str, products) -> str:
             lines = price_order(json.loads(arguments or "{}").get("items", []), build_ref_map(products))
         except (CheckoutError, json.JSONDecodeError):
             return "[Test] Would ask the customer to confirm which product and how many."
-        items = ", ".join(f"{l.quantity} × {l.name}" for l in lines)
+        items = ", ".join(f"{line.quantity} × {line.name}" for line in lines)
         return f"[Test] Would send a checkout link for {format_naira(order_total_kobo(lines))}: {items}."
     return ""
 

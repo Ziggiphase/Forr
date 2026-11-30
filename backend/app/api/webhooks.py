@@ -78,7 +78,7 @@ async def twilio_whatsapp_webhook(
         else:
             # If no response (manual mode), we should probably not reply anything,
             # but Twilio requires a 200 OK. Returning empty <Response></Response> is valid.
-            twiml_response = f"""<?xml version="1.0" encoding="UTF-8"?>
+            twiml_response = """<?xml version="1.0" encoding="UTF-8"?>
 <Response></Response>"""
             return Response(content=twiml_response, media_type="application/xml")
     
