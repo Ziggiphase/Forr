@@ -1,73 +1,63 @@
 # Forr
 
-**Forr** is a comprehensive, AI-powered conversational commerce platform designed for small-to-medium businesses (B2B SaaS). It enables business owners to completely automate customer support and sales through WhatsApp and Telegram using intelligent AI agents. The AI has direct access to the business's product catalogue, can answer questions, securely generate Paystack checkout links in-chat, and intelligently escalate complex queries to human staff.
+Forr lets small businesses put an AI agent on WhatsApp and Telegram. The agent answers customers from the business's own product catalogue and knowledge, sends Paystack checkout links in the chat, and hands the conversation to a person when it can't help. Owners manage everything from a web dashboard.
 
----
+- **What to build next:** [forr-build-roadmap.md](forr-build-roadmap.md)
+- **What the site should be (pages, links, data, AI):** the Site Blueprint, a Claude Doc. Code follows the blueprint.
+- **How the code is organised:** [CODEBASE_EXPLANATION.md](CODEBASE_EXPLANATION.md)
 
-## ??? Tech Stack
+## Tech stack
 
-- **Frontend:** Next.js (React 18), Tailwind CSS, TypeScript
-- **Backend:** FastAPI, Python 3.11+, SQLAlchemy (Async), Pydantic
-- **Database:** PostgreSQL 16 (via Docker Compose)
-- **AI/LLM:** Groq API (Llama3/GPT OSS via HTTPX)
-- **Integrations:** Twilio (WhatsApp), Telegram Bot API, Paystack (Payments)
+| Part | Technology |
+| --- | --- |
+| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 3 |
+| Backend | FastAPI, Python 3.12, SQLAlchemy 2 (async), Pydantic 2, Alembic |
+| Database | PostgreSQL 16, run locally with Docker Compose |
+| AI | Groq API (`openai/gpt-oss-120b` for the agent, `llama-3.3-70b-versatile` for reading product files) |
+| Channels and payments | Twilio (WhatsApp), Telegram Bot API, Paystack |
 
----
+## Run it locally
 
-## ?? Docker & Database Architecture
+You need Docker Desktop, Python 3.12 and Node.js 20 or newer.
 
-The platform relies on a **PostgreSQL 16** database. Instead of installing PostgreSQL natively on your machine, the project uses **Docker Compose** to spin up the database in an isolated container. 
+**1. Settings.** Copy `.env.example` to `.env` in the repository root and fill it in. There is one `.env` for the whole project; `backend/app/config.py` lists every key. `SECRET_KEY` and `ENCRYPTION_KEY` are required, and `.env.example` shows how to generate them.
 
-- **Docker Image Used:** postgres:16-alpine (A lightweight version of the official Postgres image).
-- **Volumes:** The data is persisted locally via a Docker Volume named orr_pgdata. Even if you destroy the container, your database records remain intact on your host machine.
-- **Do we push the images to GitHub?** No. The docker-compose.yml file pulls the official public image from Docker Hub automatically. We do not build or push custom Docker images for this project.
+**2. Database.**
 
-### Starting the Database
+```powershell
+docker compose up -d
+```
 
-1. Ensure Docker Desktop is running.
-2. Run the following command from the project root:
-   \\\ash
-   docker-compose up -d
-   \\\
+Data is kept in the Docker volume `forr_pgdata`, so it survives restarts.
 
----
+**3. Backend** (http://localhost:8000, API docs at `/docs`).
 
-## ?? Running the Platform Locally
-
-### 1. Backend Setup
-The backend requires a Python virtual environment and valid environment variables.
-
-\\\ash
+```powershell
 cd backend
 python -m venv venv
-.\venv\Scripts\activate   # Windows
-# source venv/bin/activate # Mac/Linux
-
-pip install -r requirements.txt
+venv\Scripts\activate
+pip install -r requirements-dev.txt
+alembic upgrade head
 python run.py
-\\\
-The backend will boot up at http://localhost:8000.
+```
 
-### 2. Frontend Setup
-The frontend requires Node.js (18+).
+Alembic is the only thing that creates or changes tables, so run `alembic upgrade head` after pulling new migrations.
 
-\\\ash
+**4. Frontend** (http://localhost:3000). It forwards `/api/*` to the backend.
+
+```powershell
 cd frontend
 npm install
 npm run dev
-\\\
-The frontend will boot up at http://localhost:3000.
+```
 
----
+## Tests
 
-## ?? Environment Variables
-Ensure you copy .env.example to .env in the root of the ackend folder. You will need:
-- \GROQ_API_KEY\: To power the AI Agent.
-- \PAYSTACK_SECRET_KEY\: For generating checkout links.
-- \ENCRYPTION_KEY\: A base64 32-byte key used to securely encrypt business integrations in the database.
+```powershell
+cd backend
+venv\Scripts\python.exe -m pytest
+```
 
----
+Database tests in `backend/tests/integration` run only when `TEST_DATABASE_URL` points at an empty, throwaway Postgres database; otherwise they are skipped. `backend/scripts/manual_checks` holds older scripts you run by hand against a running server; they are not part of the test suite.
 
-## ?? Codebase Explanation
-For a comprehensive line-by-line breakdown of every file, directory, and architectural decision, please refer to the [CODEBASE_EXPLANATION.md](./CODEBASE_EXPLANATION.md) file included in this repository.
-
+Frontend checks: `npx tsc --noEmit`, `npm run lint` and `npm run build` in `frontend/`.

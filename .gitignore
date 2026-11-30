@@ -40,3 +40,6 @@ Desktop.ini
 
 # Docker
 *.log
+
+# One-off scripts
+scratch*
