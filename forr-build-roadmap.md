@@ -397,24 +397,37 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 
 **Goal:** Turn the working prototype into something that can safely run for real businesses: deployed, resilient to slow or duplicate messages, correct with money, tested on every change, and observable when something breaks. Do it after Phase 12, one sub-step per task, in this order. When it's done, put Forr in front of 3–5 real vendors before building anything else.
 
-**Ground rule from here:** write every significant decision down as a short ADR (Architecture Decision Record) in `docs/decisions/`: one page per decision covering the context, what you chose, and why. 10b's payment model ended up decided by the code alone; ADRs stop that happening again.
+**Ground rule from here:** write every significant decision down as a short ADR (Architecture Decision Record) in `docs/adr/`: one page per decision covering the context, what you chose, and why. 10b's payment model ended up decided by the code alone; ADRs stop that happening again.
 
 **13a — Deploy** *(replaces 0.4)*
-- [ ] Pick Railway or Render and create three services: managed Postgres, the backend and the frontend. Put every env var from `.env.example` in the host's settings, never in git.
-- [ ] Run `alembic upgrade head` automatically on each deploy.
-- [ ] Set `PUBLIC_BASE_URL` to the real backend URL, and read CORS origins from an env var instead of hardcoding `localhost:3000`.
-- [ ] Switch Telegram from polling to a webhook (`setWebhook` with a `secret_token`, checked on every request) and remove the poller from the API process.
+*Decided 30 Nov 2026: free to start - frontend on **Vercel** (Hobby), backend on **Render** (free web service, kept awake by an uptime ping), database on **Neon** (free Postgres). The local Docker Postgres stays the development database; production starts empty and `alembic upgrade head` runs on each deploy. Move to paid tiers when Forr charges customers.*
+- [~] Pick Railway or Render and create three services: managed Postgres, the backend and the frontend. Put every env var from `.env.example` in the host's settings, never in git.
+  **Status:** config is in the repo (`render.yaml`, env-driven `BACKEND_URL` in `frontend/next.config.ts`, Neon URLs accepted as-is); step-by-step in `docs/deploy.md`. Waiting on the accounts being created.
+- [x] Run `alembic upgrade head` automatically on each deploy.
+  **Status:** part of the Render start command.
+- [~] Set `PUBLIC_BASE_URL` to the real backend URL, and read CORS origins from an env var instead of hardcoding `localhost:3000`.
+  **Status:** CORS reads `CORS_ORIGINS` (defaults to `FRONTEND_URL`); `PUBLIC_BASE_URL` gets set on Render.
+- [x] Switch Telegram from polling to a webhook (`setWebhook` with a `secret_token`, checked on every request) and remove the poller from the API process.
+  **Status:** connecting a bot sets its webhook with a per-business secret; the poller now only runs when `PUBLIC_BASE_URL` is empty (local development). Owners paste only the BotFather token; the Channels page links to BotFather and shows the bot's t.me link.
 - [ ] Point the Twilio sandbox at the deployed URL instead of ngrok.
 
 **✅ Confirm 13a before moving on:** sign up on the live site, create a business, and get an AI reply on both Telegram and WhatsApp with your laptop switched off.
 
 **13b — Message queue, worker and duplicate protection**
-- [ ] Webhooks only save the incoming event and return `200` immediately. They no longer wait for the AI. (Twilio gives up after ~15s and retries, which can cause duplicate replies.)
-- [ ] Add an `inbound_events` table with a unique key on (channel, external ID): Twilio's `MessageSid`, Telegram's `update_id`. If the same event arrives twice, it's saved once and processed once.
-- [ ] Add a worker process that takes events from a queue (Redis + `arq`, or a Postgres table using `FOR UPDATE SKIP LOCKED`; record the choice in an ADR), runs the agent, and sends the reply through the channel's API, not as a TwiML response. Failed jobs retry with backoff.
-- [ ] Add one adapter per channel with the same interface: `parse_incoming()` → a standard message, and `send(reply)`. The Inbox and the agent never import Telegram- or Twilio-specific code, so adding Instagram later means writing one new adapter.
+*Decided 30 Nov 2026: the queue is a Postgres table and the worker runs inside the backend process, so it stays free (see `docs/adr/0001-postgres-job-queue.md`).*
+- [x] Webhooks only save the incoming event and return `200` immediately. They no longer wait for the AI. (Twilio gives up after ~15s and retries, which can cause duplicate replies.)
+- [x] Add an `inbound_events` table with a unique key on (channel, external ID): Twilio's `MessageSid`, Telegram's `update_id`. If the same event arrives twice, it's saved once and processed once.
+- [x] Add a worker process that takes events from a queue (Redis + `arq`, or a Postgres table using `FOR UPDATE SKIP LOCKED`; record the choice in an ADR), runs the agent, and sends the reply through the channel's API, not as a TwiML response. Failed jobs retry with backoff.
+- [x] Add one adapter per channel with the same interface: `parse_incoming()` → a standard message, and `send(reply)`. The Inbox and the agent never import Telegram- or Twilio-specific code, so adding Instagram later means writing one new adapter.
+  **Status:** `inbound_events` (unique on business, channel, external ID), `services/queue.py` (SKIP LOCKED claim, 3 attempts with backoff, stuck jobs reclaimed after 5 min), `app/worker.py` (in-process by default), `services/channels.py` (parse + `send_text` per channel). Tests in `tests/integration/test_queue.py`. The confirm step below still needs doing by hand.
 
 **✅ Confirm 13b before moving on:** send the same Twilio webhook twice and get exactly one reply. Stop the worker mid-message, restart it, and confirm the message is answered exactly once. Make Groq artificially slow (20s) and confirm the reply still arrives with no duplicates.
+
+**13i — WhatsApp without keys (Meta Embedded Signup)** *[new, 30 Nov 2026]*
+- [ ] Forr (you): create a Meta Business account, complete business verification, create a Meta app with the WhatsApp product, and apply to be a Tech Provider. Meta's review can take days to weeks: start now.
+- [ ] Replace Twilio with Meta's WhatsApp Cloud API as a channel adapter (13b's adapter interface): receive webhooks (signature checked with the app secret), send replies through the Graph API.
+- [ ] Channels page: "Connect WhatsApp" opens Meta's Embedded Signup popup; the backend exchanges the returned code for the business's access token and phone number ID, stores them encrypted, and subscribes the app to the business's WhatsApp account. The owner never sees a key.
+- [ ] Keep the Twilio adapter only until every existing business has reconnected, then remove it.
 
 **13c — Money, usage and status data**
 - [ ] Store prices as whole kobo (`Integer`) instead of `Float`, with a migration that converts existing products. Show naira only in the UI.

@@ -10,7 +10,7 @@ import { api, errorText } from "@/lib/api";
 import { useLoad } from "@/lib/useLoad";
 
 type Channels = {
-  telegram: { connected: boolean };
+  telegram: { connected: boolean; bot_username: string | null; mode: "webhook" | "polling" };
   whatsapp: { connected: boolean; phone_number: string | null; webhook_url: string | null };
 };
 type ChannelKey = "telegram" | "whatsapp";
@@ -89,7 +89,20 @@ export default function ChannelsPage() {
         onDisconnect={() => setConfirm("telegram")}
       >
         {c.telegram.connected ? (
-          <p className="text-sm text-ink">Forr is listening for messages to your bot. Customers can find it by its @username in Telegram.</p>
+          <div className="space-y-2 text-sm">
+            <p className="text-ink">
+              Forr answers messages sent to{" "}
+              {c.telegram.bot_username ? (
+                <a href={`https://t.me/${c.telegram.bot_username}`} target="_blank" rel="noopener noreferrer" className="font-semibold text-coral">
+                  @{c.telegram.bot_username}
+                </a>
+              ) : (
+                "your bot"
+              )}
+              . Share that link on your page, flyers and stories so customers can start a chat.
+            </p>
+            {c.telegram.bot_username && <CopyField value={`https://t.me/${c.telegram.bot_username}`} />}
+          </div>
         ) : (
           <TelegramForm businessId={id} onConnected={reload} />
         )}

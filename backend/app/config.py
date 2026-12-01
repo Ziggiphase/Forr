@@ -29,6 +29,16 @@ class Settings(BaseSettings):
     PUBLIC_BASE_URL: str | None = None
     # Where links in emails should point.
     FRONTEND_URL: str = "http://localhost:3000"
+    # Browser origins allowed to call the API, comma-separated. Defaults to FRONTEND_URL.
+    CORS_ORIGINS: str | None = None
+    # Run the message worker inside the web process (the free-hosting default). Set false
+    # when running `python -m app.worker` as its own service.
+    WORKER_IN_PROCESS: bool = True
+
+    @property
+    def cors_origins(self) -> list[str]:
+        raw = self.CORS_ORIGINS or self.FRONTEND_URL
+        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
     # Third-party services. Missing keys switch the feature off or into mock mode.
     GROQ_API_KEY: str | None = None
@@ -42,6 +52,15 @@ class Settings(BaseSettings):
     # Keys that are in .env files but no longer read (each business stores its own
     # encrypted Telegram/Twilio credentials) are ignored rather than rejected.
     model_config = {"env_file": ENV_FILE, "env_file_encoding": "utf-8", "extra": "ignore"}
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def use_the_psycopg_driver(cls, value: str) -> str:
+        # Hosts like Neon hand out postgres:// or postgresql:// addresses; SQLAlchemy needs the driver named.
+        for prefix in ("postgres://", "postgresql://"):
+            if value.startswith(prefix):
+                return "postgresql+psycopg://" + value[len(prefix):]
+        return value
 
     @field_validator("SECRET_KEY")
     @classmethod

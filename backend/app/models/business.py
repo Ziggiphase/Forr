@@ -18,6 +18,8 @@ class Business(Base):
     size = Column(String, nullable=False)
     service_mode = Column(String, nullable=False)
     encrypted_telegram_token = Column(String, nullable=True)
+    # @username of the business's own Telegram bot (from getMe when it was connected).
+    telegram_bot_username = Column(String, nullable=True)
     encrypted_twilio_sid = Column(String, nullable=True)
     encrypted_twilio_auth_token = Column(String, nullable=True)
     twilio_phone_number = Column(String, nullable=True)

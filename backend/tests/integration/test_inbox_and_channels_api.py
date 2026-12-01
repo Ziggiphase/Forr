@@ -114,9 +114,45 @@ async def test_a_reply_the_channel_rejects_is_not_saved(business, monkeypatch):
         db.add(conv)
         await db.commit()
         conv_id = conv.id
-    monkeypatch.setattr(inbox_api, "send_telegram_message", reject)
+    monkeypatch.setattr(inbox_api.channels, "send_telegram_message", reject)
     client = await _client(business)
 
     res = client.post(f"/api/v1/conversations/{conv_id}/messages", json={"content": "Hello"})
     assert res.status_code == 502
     assert client.get(f"/api/v1/conversations/{conv_id}/messages").json() == []
+
+
+async def test_connecting_telegram_checks_the_token_and_points_the_webhook(business, monkeypatch):
+    from app.api import businesses as businesses_api
+
+    pointed, removed = [], []
+
+    async def get_me(token):
+        return {"username": "AdaShopBot"} if token == "123:good" else None
+
+    async def point(token, business_id):
+        pointed.append((token, business_id))
+        return "webhook"
+
+    async def remove(token):
+        removed.append(token)
+
+    monkeypatch.setattr(businesses_api, "telegram_get_me", get_me)
+    monkeypatch.setattr(businesses_api, "telegram_point_webhook", point)
+    monkeypatch.setattr(businesses_api, "telegram_remove_webhook", remove)
+    client = await _client(business)
+    base = f"/api/v1/businesses/{business.id}"
+
+    assert client.post(f"{base}/integrations/telegram", json={"token": "nope"}).status_code == 400
+    assert client.get(f"{base}/channels").json()["telegram"]["connected"] is False
+
+    res = client.post(f"{base}/integrations/telegram", json={"token": " 123:good "})
+    assert res.status_code == 200 and res.json()["bot_username"] == "AdaShopBot"
+    assert pointed == [("123:good", business.id)]
+    telegram = client.get(f"{base}/channels").json()["telegram"]
+    assert telegram["connected"] is True and telegram["bot_username"] == "AdaShopBot"
+
+    assert client.delete(f"{base}/integrations/telegram").status_code == 204
+    assert removed == ["123:good"]
+    telegram = client.get(f"{base}/channels").json()["telegram"]
+    assert telegram["connected"] is False and telegram["bot_username"] is None

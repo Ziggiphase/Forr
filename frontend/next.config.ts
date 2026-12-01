@@ -1,11 +1,15 @@
 import type { NextConfig } from "next";
 
+// Where the FastAPI backend lives. The browser only ever talks to this site; /api/* is passed on,
+// so login cookies stay first-party. Set BACKEND_URL in Vercel (e.g. https://forr-backend.onrender.com).
+const BACKEND_URL = (process.env.BACKEND_URL ?? "http://localhost:8000").replace(/\/$/, "");
+
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
       {
         source: "/api/:path*",
-        destination: "http://localhost:8000/api/:path*",
+        destination: `${BACKEND_URL}/api/:path*`,
       },
     ];
   },
