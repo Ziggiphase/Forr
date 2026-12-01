@@ -5,6 +5,7 @@ services:
     name: forr-backend
     runtime: python
     plan: free
+    region: frankfurt # same region as the Neon database (AWS eu-central-1)
     rootDir: backend
     buildCommand: pip install -r requirements.txt
     # Migrations run on every deploy, before the new version starts taking requests.
