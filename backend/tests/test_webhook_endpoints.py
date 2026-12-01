@@ -60,6 +60,12 @@ class _FakeSession:
     async def execute(self, _query):
         return _FakeResult(self.business)
 
+    async def get(self, _model, _id):
+        return self.business
+
+    async def commit(self):
+        pass
+
 
 @pytest.fixture
 def whatsapp_business(monkeypatch):
@@ -73,11 +79,15 @@ def whatsapp_business(monkeypatch):
     async def fake_db():
         yield _FakeSession(business)
 
-    async def fake_process(**kwargs):
-        return "Hello from Forr & friends <3"
+    queued = []
+
+    async def fake_enqueue(db, business_id, message):
+        queued.append(message)
+        return True
 
     app.dependency_overrides[get_db] = fake_db
-    monkeypatch.setattr("app.services.inbox.process_incoming_message", fake_process)
+    monkeypatch.setattr("app.api.webhooks.queue.enqueue", fake_enqueue)
+    business.queued = queued
     yield business
     app.dependency_overrides.clear()
 
@@ -94,8 +104,11 @@ def test_twilio_webhook_accepts_genuine_request(whatsapp_business, monkeypatch):
     signature = compute_twilio_signature(f"https://forr-test.example{WEBHOOK_PATH}", params, AUTH_TOKEN)
     res = client.post(WEBHOOK_PATH, data=params, headers={"x-twilio-signature": signature})
     assert res.status_code == 200
-    # Characters like & and < must be escaped, or Twilio can't read the reply.
-    assert "<Message>Hello from Forr &amp; friends &lt;3</Message>" in res.text
+    # The webhook answers at once with empty TwiML; the worker sends the reply later.
+    assert "<Response></Response>" in res.text
+    assert [(m.channel, m.customer_identifier, m.content) for m in whatsapp_business.queued] == [
+        ("whatsapp", "whatsapp:+234800", "hi")
+    ]
 
 
 def test_twilio_signature_for_a_different_url_is_rejected(whatsapp_business, monkeypatch):
@@ -104,6 +117,41 @@ def test_twilio_signature_for_a_different_url_is_rejected(whatsapp_business, mon
     signature = compute_twilio_signature(f"https://attacker.example{WEBHOOK_PATH}", params, AUTH_TOKEN)
     res = client.post(WEBHOOK_PATH, data=params, headers={"x-twilio-signature": signature})
     assert res.status_code == 403
+    assert whatsapp_business.queued == []
+
+
+TELEGRAM_PATH = f"/api/v1/webhooks/telegram/{BUSINESS_ID}"
+TELEGRAM_UPDATE = {"update_id": 42, "message": {"text": "hello", "chat": {"id": 777}, "from": {"first_name": "Ada", "last_name": "O"}}}
+
+
+def test_telegram_webhook_rejects_a_wrong_secret(whatsapp_business):
+    whatsapp_business.is_telegram_connected = True
+    res = client.post(TELEGRAM_PATH, json=TELEGRAM_UPDATE, headers={"x-telegram-bot-api-secret-token": "guess"})
+    assert res.status_code == 403
+    res = client.post(TELEGRAM_PATH, json=TELEGRAM_UPDATE)
+    assert res.status_code == 403
+    assert whatsapp_business.queued == []
+
+
+def test_telegram_webhook_queues_a_genuine_update(whatsapp_business):
+    from app.services.channels import telegram_secret
+
+    whatsapp_business.is_telegram_connected = True
+    res = client.post(TELEGRAM_PATH, json=TELEGRAM_UPDATE, headers={"x-telegram-bot-api-secret-token": telegram_secret(BUSINESS_ID)})
+    assert res.status_code == 200
+    [message] = whatsapp_business.queued
+    assert (message.channel, message.external_id, message.customer_identifier, message.customer_name, message.content) == (
+        "telegram", "42", "777", "Ada O", "hello"
+    )
+
+
+def test_channel_parsers_ignore_what_isnt_a_text_message():
+    from app.services.channels import parse_telegram_update, parse_twilio_form
+
+    assert parse_telegram_update({"update_id": 1, "edited_message": {"text": "x"}}) is None
+    assert parse_telegram_update({"update_id": 1, "message": {"chat": {"id": 1}}}) is None  # a photo, no text
+    assert parse_twilio_form({"From": "whatsapp:+1", "Body": ""}) is None
+    assert parse_twilio_form({"From": "whatsapp:+1", "Body": "hi", "MessageSid": "SM1"}).external_id == "SM1"
 
 
 def test_list_routes_answer_without_a_trailing_slash():

@@ -49,7 +49,7 @@ export const helpArticles: HelpArticle[] = [
       "In Telegram, open a chat with @BotFather and send /newbot.",
       "Choose a display name, then a username that ends in \"bot\".",
       "BotFather replies with a token that looks like 123456789:ABCdef…. Copy it.",
-      "In Forr, open your business, go to Channels, paste the token under Telegram and connect.",
+      "In Forr, open your business, go to Channels, paste the token under Telegram and connect. Forr checks it and starts listening straight away: there is nothing to set up in Telegram.",
     ],
     notes: ["Keep the token private: anyone with it can control your bot. Forr stores it encrypted."],
   },

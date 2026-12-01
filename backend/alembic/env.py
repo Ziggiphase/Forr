@@ -37,6 +37,7 @@ import app.models.conversation # noqa: F401
 import app.models.message # noqa: F401
 import app.models.audit_log  # noqa: F401
 import app.models.ai_event  # noqa: F401
+import app.models.inbound_event  # noqa: F401
 target_metadata = Base.metadata
 
 

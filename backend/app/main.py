@@ -3,7 +3,9 @@ import asyncio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
+from app.config import settings
 from app.services.telegram_poller import poll_telegram
+from app.worker import run_worker
 from app.api.auth import router as auth_router
 from app.api.users import router as users_router
 from app.api.businesses import router as businesses_router
@@ -27,9 +29,15 @@ if sys.platform == "win32":
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # The database schema is managed only by Alembic: run `alembic upgrade head` before starting.
-    poller_task = asyncio.create_task(poll_telegram())
+    tasks = []
+    if settings.WORKER_IN_PROCESS:
+        tasks.append(asyncio.create_task(run_worker()))
+    if not settings.PUBLIC_BASE_URL:
+        # No public address, so Telegram can't reach a webhook: read updates by polling instead.
+        tasks.append(asyncio.create_task(poll_telegram()))
     yield
-    poller_task.cancel()
+    for task in tasks:
+        task.cancel()
 
 app = FastAPI(
     title="Forr API",
@@ -40,7 +48,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

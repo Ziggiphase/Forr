@@ -36,11 +36,24 @@ export function TelegramForm({ businessId, onConnected }: { businessId: string; 
 
   return (
     <form onSubmit={connect}>
-      <ol className="list-decimal space-y-1 pl-5 text-sm text-slate">
-        <li>In Telegram, open @BotFather and send /newbot.</li>
-        <li>Pick a name, then a username ending in &ldquo;bot&rdquo;.</li>
-        <li>Copy the token BotFather sends and paste it here.</li>
+      <p className="text-sm text-slate">Your shop gets its own Telegram bot, with your name on it. It takes about a minute.</p>
+      <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate">
+        <li>
+          Open BotFather (Telegram&apos;s official bot maker) and tap <span className="font-medium text-ink">Start</span>.
+        </li>
+        <li>
+          Send <code className="font-mono text-ink">/newbot</code>, then pick a name (e.g. your shop&apos;s name) and a username ending in &ldquo;bot&rdquo;.
+        </li>
+        <li>BotFather replies with a token. Copy it and paste it below. Forr does the rest.</li>
       </ol>
+      <a
+        href="https://t.me/BotFather"
+        target="_blank"
+        rel="noopener noreferrer"
+        className={`${buttonClass.secondary} mt-4`}
+      >
+        Open BotFather in Telegram
+      </a>
       <label className="mt-4 block text-sm font-medium text-ink">
         Bot token
         <input value={token} onChange={(e) => setToken(e.target.value)} required placeholder="123456789:ABCdef…" autoComplete="off" className={inputClass} />

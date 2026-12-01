@@ -13,7 +13,8 @@ from app.api.deps import get_current_user
 from app.models.user import User
 from app.models.business import Business
 from app.config import settings
-from app.core.encryption import encrypt_token
+from app.core.encryption import decrypt_token, encrypt_token
+from app.services.channels import ChannelError, telegram_get_me, telegram_point_webhook, telegram_remove_webhook
 from app.schemas.business import BusinessCreate, BusinessRead, BusinessAgentConfigUpdate, BusinessAgentModeUpdate
 
 router = APIRouter()
@@ -147,19 +148,22 @@ async def connect_telegram(
     if not business:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
         
-    # Verify token
-    async with httpx.AsyncClient() as client:
-        try:
-            res = await client.get(f"https://api.telegram.org/bot{payload.token}/getMe", timeout=5.0)
-            data = res.json()
-            if not data.get("ok"):
-                raise HTTPException(status_code=400, detail="Invalid Telegram token")
-        except Exception:
-            raise HTTPException(status_code=400, detail="Could not verify token with Telegram")
+    token = payload.token.strip()
+    bot = await telegram_get_me(token)
+    if not bot or not bot.get("username"):
+        raise HTTPException(
+            status_code=400,
+            detail="Telegram didn't recognise that token. Copy the whole token BotFather sent (it looks like 123456:ABC...).",
+        )
+    try:
+        mode = await telegram_point_webhook(token, business.id)
+    except (ChannelError, httpx.HTTPError):
+        raise HTTPException(status_code=502, detail="The token is valid, but Telegram didn't accept Forr's webhook. Try again in a minute.")
 
-    business.encrypted_telegram_token = encrypt_token(payload.token)
+    business.encrypted_telegram_token = encrypt_token(token)
+    business.telegram_bot_username = bot["username"]
     await db.commit()
-    return {"message": "Telegram connected successfully"}
+    return {"message": "Telegram connected", "bot_username": bot["username"], "mode": mode}
 
 @router.delete("/{business_id}/integrations/telegram", status_code=status.HTTP_204_NO_CONTENT)
 async def disconnect_telegram(
@@ -174,7 +178,11 @@ async def disconnect_telegram(
     if not business:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
 
+    if business.encrypted_telegram_token:
+        # Stop Telegram sending this bot's messages to Forr.
+        await telegram_remove_webhook(decrypt_token(business.encrypted_telegram_token))
     business.encrypted_telegram_token = None
+    business.telegram_bot_username = None
     await db.commit()
     return None
 
@@ -261,7 +269,12 @@ async def read_channels(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
     base = (settings.PUBLIC_BASE_URL or "").rstrip("/")
     return {
-        "telegram": {"connected": business.is_telegram_connected},
+        "telegram": {
+            "connected": business.is_telegram_connected,
+            "bot_username": business.telegram_bot_username,
+            # "webhook" when Forr has a public address; "polling" in local development.
+            "mode": "webhook" if base else "polling",
+        },
         "whatsapp": {
             "connected": business.is_whatsapp_connected,
             "phone_number": (business.twilio_phone_number or "").replace("whatsapp:", "") or None,

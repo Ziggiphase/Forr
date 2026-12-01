@@ -1,0 +1,43 @@
+# Render Blueprint for the Forr backend (roadmap 13a). Render > New > Blueprint > pick this repo.
+# The frontend goes on Vercel and the database on Neon: see docs/deploy.md.
+services:
+  - type: web
+    name: forr-backend
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    # Migrations run on every deploy, before the new version starts taking requests.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips "*"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DEBUG
+        value: "false"
+      - key: WORKER_IN_PROCESS
+        value: "true"
+      - key: SECRET_KEY
+        generateValue: true
+      # Everything below is asked for when the Blueprint is created (never stored in git).
+      - key: DATABASE_URL # Neon's direct (non-pooled) connection string
+        sync: false
+      - key: ENCRYPTION_KEY # Fernet key; keep the same one forever or stored channel tokens become unreadable
+        sync: false
+      - key: PUBLIC_BASE_URL # this service's own address, e.g. https://forr-backend.onrender.com
+        sync: false
+      - key: FRONTEND_URL # the Vercel address, e.g. https://forr.vercel.app
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: PAYSTACK_PUBLIC_KEY
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: CONTACT_EMAIL
+        sync: false

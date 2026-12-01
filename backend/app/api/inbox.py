@@ -1,4 +1,3 @@
-import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -12,8 +11,8 @@ from app.models.business import Business
 from app.schemas.inbox import ConversationRead, MessageRead, MessageCreate, ConversationStatusUpdate
 from app.api.deps import get_current_active_user
 from app.models.user import User
-from app.core.encryption import decrypt_token
-from app.services.messaging import send_telegram_message, send_whatsapp_message
+from app.services import channels
+from app.services.channels import ChannelError, ChannelNotReady
 
 router = APIRouter()
 
@@ -106,35 +105,13 @@ async def send_manual_message(
     if not content:
         raise HTTPException(status_code=400, detail="Message content cannot be empty")
 
-    channel_name = {"telegram": "Telegram", "whatsapp": "WhatsApp"}.get(conversation.channel, conversation.channel)
-    try:
-        if conversation.channel == "telegram":
-            if not business.is_telegram_connected:
-                raise HTTPException(status_code=400, detail="Telegram isn't connected for this business. Connect it in Channels.")
-            token = decrypt_token(business.encrypted_telegram_token)
-            res = await send_telegram_message(token, conversation.customer_identifier, content)
-        elif conversation.channel == "whatsapp":
-            if not business.is_whatsapp_connected:
-                raise HTTPException(status_code=400, detail="WhatsApp isn't connected for this business. Connect it in Channels.")
-            if not business.twilio_phone_number:
-                raise HTTPException(status_code=400, detail="Your Twilio WhatsApp number isn't set. Add it in Channels.")
-            sid = decrypt_token(business.encrypted_twilio_sid)
-            auth_token = decrypt_token(business.encrypted_twilio_auth_token)
-            res = await send_whatsapp_message(
-                sid=sid,
-                auth_token=auth_token,
-                from_number=business.twilio_phone_number,
-                to_number=conversation.customer_identifier,
-                text=content
-            )
-        else:
-            raise HTTPException(status_code=400, detail="Unsupported channel")
-    except httpx.HTTPError:
-        raise HTTPException(status_code=502, detail=f"Couldn't reach {channel_name}. The message was not sent; try again.")
-
     # Only a message the channel accepted is saved, so the Inbox never shows an unsent reply as sent.
-    if res.status_code not in (200, 201):
-        raise HTTPException(status_code=502, detail=f"{channel_name} didn't accept the message, so it was not sent.")
+    try:
+        await channels.send_text(business, conversation.channel, conversation.customer_identifier, content)
+    except ChannelNotReady as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ChannelError as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
     # Get last message to calculate response time
     last_msg_res = await db.execute(

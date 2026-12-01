@@ -9,17 +9,16 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
-import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.encryption import decrypt_token
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.payment import Payment
 from app.services.checkout import format_naira
-from app.services.messaging import send_telegram_message, send_whatsapp_message
+from app.services import channels
+from app.services.channels import ChannelError
 
 logger = logging.getLogger(__name__)
 
@@ -91,19 +90,10 @@ async def tell_customer_paid(db: AsyncSession, payment: Payment) -> None:
         return
     text = f"Payment received: {format_naira(payment.amount)}. Thank you! Your order reference is {(payment.reference or payment.paystack_reference)[-8:].upper()}."
 
-    res = None
-    if conversation.channel == "telegram" and business.is_telegram_connected:
-        res = await send_telegram_message(decrypt_token(business.encrypted_telegram_token), conversation.customer_identifier, text)
-    elif conversation.channel == "whatsapp" and business.is_whatsapp_connected and business.twilio_phone_number:
-        res = await send_whatsapp_message(
-            sid=decrypt_token(business.encrypted_twilio_sid),
-            auth_token=decrypt_token(business.encrypted_twilio_auth_token),
-            from_number=business.twilio_phone_number,
-            to_number=conversation.customer_identifier,
-            text=text,
-        )
-    if res is None or res.status_code not in (200, 201):
-        logger.warning(f"Payment confirmation for {payment.paystack_reference} was not delivered to the chat")
+    try:
+        await channels.send_text(business, conversation.channel, conversation.customer_identifier, text)
+    except ChannelError as e:
+        logger.warning(f"Payment confirmation for {payment.paystack_reference} was not delivered to the chat: {e}")
         return
     now = datetime.now(timezone.utc)
     db.add(Message(conversation_id=conversation.id, sender_type="ai", content=text, created_at=now))
@@ -116,13 +106,7 @@ async def chat_link(business: Business, channel: str | None) -> str | None:
     if channel == "whatsapp" and business.twilio_phone_number:
         digits = "".join(ch for ch in business.twilio_phone_number if ch.isdigit())
         return f"https://wa.me/{digits}" if digits else None
-    if channel == "telegram" and business.is_telegram_connected:
-        try:
-            token = decrypt_token(business.encrypted_telegram_token)
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                res = await client.get(f"https://api.telegram.org/bot{token}/getMe")
-            username = res.json().get("result", {}).get("username") if res.status_code == 200 else None
-            return f"https://t.me/{username}" if username else None
-        except Exception:
-            return None
+    if channel == "telegram" and business.telegram_bot_username:
+        return f"https://t.me/{business.telegram_bot_username}"
+    return None
     return None
