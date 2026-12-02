@@ -8,8 +8,7 @@ import openpyxl
 import io
 
 from app.database import get_db
-from app.api.deps import get_current_active_user
-from app.models.user import User
+from app.api.deps import get_owned_business
 from app.models.business import Business
 from app.models.product import Product
 from app.schemas.product import ProductCreate, ProductRead, ProductUpdate
@@ -18,26 +17,13 @@ router = APIRouter()
 
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # AI sheet guardrail: file size limit
 
-async def get_user_business(business_id: UUID, current_user: User, db: AsyncSession) -> Business:
-    result = await db.execute(
-        select(Business).where(
-            Business.id == business_id,
-            Business.owner_id == current_user.id
-        )
-    )
-    business = result.scalars().first()
-    if not business:
-        raise HTTPException(status_code=404, detail="Business not found")
-    return business
-
 @router.post("/{business_id}/products/upload/parse")
 async def parse_upload(
     business_id: UUID,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business)
 ):
-    await get_user_business(business_id, current_user, db)
     
     contents = await file.read()
     if len(contents) > MAX_UPLOAD_BYTES:
@@ -78,9 +64,8 @@ async def bulk_create_products(
     business_id: UUID,
     products_in: List[ProductCreate],
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business)
 ):
-    await get_user_business(business_id, current_user, db)
     
     new_products = []
     for p in products_in:
@@ -100,9 +85,8 @@ async def create_product(
     business_id: UUID,
     product_in: ProductCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business)
 ):
-    await get_user_business(business_id, current_user, db)
     product = Product(
         **product_in.model_dump(),
         business_id=business_id
@@ -116,9 +100,8 @@ async def create_product(
 async def read_products(
     business_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business)
 ):
-    await get_user_business(business_id, current_user, db)
     result = await db.execute(
         select(Product).where(Product.business_id == business_id)
     )
@@ -130,9 +113,8 @@ async def update_product(
     product_id: UUID,
     product_in: ProductUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business)
 ):
-    await get_user_business(business_id, current_user, db)
     
     result = await db.execute(
         select(Product).where(
@@ -157,9 +139,8 @@ async def delete_product(
     business_id: UUID,
     product_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business)
 ):
-    await get_user_business(business_id, current_user, db)
     
     result = await db.execute(
         select(Product).where(
