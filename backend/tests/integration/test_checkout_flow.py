@@ -150,3 +150,44 @@ async def test_the_worker_recheck_confirms_a_payment_whose_webhook_never_came(bu
     async with async_session() as db:
         statuses = {p.reference: p.status for p in (await db.execute(select(Payment))).scalars()}
     assert statuses == {started: "success", not_started: "pending", too_old: "pending"}
+
+
+async def test_paying_takes_the_items_out_of_stock_exactly_once(business, monkeypatch):
+    import asyncio
+
+    from app.models.product import Product
+
+    async def fake_tell(db, payment):
+        pass
+
+    monkeypatch.setattr(orders_service, "tell_customer_paid", fake_tell)
+    async with async_session() as db:
+        tote = Product(business_id=business.id, name="Tote", price=8500, quantity=5, category="Bags", status="active")
+        scarf = Product(business_id=business.id, name="Scarf", price=4000, quantity=1, category="Wear", status="active")
+        db.add_all([tote, scarf])
+        await db.flush()
+        items = [
+            {"product_id": str(tote.id), "name": "Tote", "quantity": 2, "unit_price_kobo": 850_000},
+            # More than is left (stock changed after the link was sent): stock stops at 0.
+            {"product_id": str(scarf.id), "name": "Scarf", "quantity": 3, "unit_price_kobo": 400_000},
+            {"product_id": "not-a-uuid", "name": "Old item", "quantity": 1, "unit_price_kobo": 100},
+        ]
+        order = create_order(business.id, None, "chat-1", 2_900_100, items)
+        db.add(order)
+        await db.commit()
+        order_id, tote_id, scarf_id = order.id, tote.id, scarf.id
+
+    async def confirm_in_own_session():
+        async with async_session() as db:
+            payment = await db.get(Payment, order_id)
+            return await orders_service.confirm_payment(db, payment, 2_900_100)
+
+    # The webhook and the receipt page arriving at the same moment.
+    results = await asyncio.gather(confirm_in_own_session(), confirm_in_own_session())
+    assert sorted(results) == [False, True]
+    assert await confirm_in_own_session() is False  # and again later
+
+    async with async_session() as db:
+        assert (await db.get(Product, tote_id)).quantity == 3
+        assert (await db.get(Product, scarf_id)).quantity == 0
+        assert (await db.get(Payment, order_id)).status == "success"
