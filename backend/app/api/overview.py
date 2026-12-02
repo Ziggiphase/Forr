@@ -3,17 +3,15 @@ in one request (Site Blueprint: Overview and Your businesses page cards)."""
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_owned_business
 from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
-from app.models.user import User
 
 router = APIRouter()
 
@@ -33,15 +31,8 @@ def period_start_for(business: Business, now: datetime) -> datetime:
 async def business_overview(
     business_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    business: Business = Depends(get_owned_business),
 ):
-    result = await db.execute(
-        select(Business).options(selectinload(Business.subscription)).where(Business.id == business_id)
-    )
-    business = result.scalar_one_or_none()
-    # Someone else's business looks exactly like a missing one.
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Business not found")
 
     now = datetime.now(timezone.utc)
     start = period_start_for(business, now)

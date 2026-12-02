@@ -17,13 +17,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_owned_business
 from app.config import settings
 from app.database import get_db
 from app.models.ai_event import AiEvent
 from app.models.business import Business
 from app.models.product import Product
-from app.models.user import User
 from app.services.agent import AgentUnavailable, build_agent_payload
 from app.services.checkout import CheckoutError, build_ref_map, format_naira, order_total_kobo, price_order
 
@@ -43,13 +42,6 @@ class Turn(BaseModel):
 class TestMessage(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
     history: list[Turn] = Field(default_factory=list, max_length=40)
-
-
-async def _own_business(db: AsyncSession, business_id: UUID, user: User) -> Business:
-    business = await db.get(Business, business_id)
-    if not business or business.owner_id != user.id:
-        raise HTTPException(status_code=404, detail="Business not found")
-    return business
 
 
 async def stream_groq(payload: dict) -> AsyncIterator[dict]:
@@ -93,9 +85,8 @@ async def test_agent(
     business_id: UUID,
     body: TestMessage,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    business: Business = Depends(get_owned_business),
 ):
-    business = await _own_business(db, business_id, current_user)
 
     today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     used = (
@@ -148,10 +139,9 @@ async def rate_test_reply(
     business_id: UUID,
     body: TestRating,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    business: Business = Depends(get_owned_business),
 ):
     """Thumbs up/down on a test reply, saved with the question and answer (AI sheet measure)."""
-    business = await _own_business(db, business_id, current_user)
     db.add(AiEvent(business_id=business.id, feature="agent_test_rating", rating=body.rating, details={"message": body.message, "reply": body.reply}))
     await db.commit()
     return {"msg": "Thanks"}
@@ -170,10 +160,9 @@ async def record_import_stats(
     business_id: UUID,
     body: ImportStats,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    business: Business = Depends(get_owned_business),
 ):
     """How much the owner had to fix after the file reader (AI sheet #2 measure)."""
-    business = await _own_business(db, business_id, current_user)
     db.add(AiEvent(business_id=business.id, feature="file_import", details=body.model_dump()))
     await db.commit()
     return {"msg": "Recorded"}

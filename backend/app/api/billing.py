@@ -15,7 +15,7 @@ from app.models.business import Business
 from app.models.subscription import Subscription
 from app.models.conversation import Conversation
 from app.models.payment import Payment
-from app.api.deps import get_current_active_user
+from app.api.deps import get_current_active_user, get_owned_business
 from app.models.user import User
 from app.services.paystack import initialize_transaction
 from app.core.webhook_security import verify_paystack_signature
@@ -35,15 +35,8 @@ class UpgradeRequest(BaseModel):
 async def get_billing_status(
     business_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business),
 ):
-    biz_query = select(Business).options(selectinload(Business.subscription)).where(Business.id == business_id)
-    result = await db.execute(biz_query)
-    business = result.scalar_one_or_none()
-    
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Business not found")
-        
     tier = business.subscription.plan_tier if business.subscription else "free"
     status = business.subscription.status if business.subscription else "active"
     
@@ -79,18 +72,12 @@ async def upgrade_plan(
     business_id: UUID,
     request: UpgradeRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    current_user: User = Depends(get_current_active_user),
+    business: Business = Depends(get_owned_business),
 ):
     if request.plan not in TIERS:
         raise HTTPException(status_code=400, detail="Invalid plan")
-        
-    biz_query = select(Business).options(selectinload(Business.subscription)).where(Business.id == business_id)
-    result = await db.execute(biz_query)
-    business = result.scalar_one_or_none()
-    
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Business not found")
-        
+
     if request.plan == "free":
         if business.subscription:
             business.subscription.plan_tier = "free"

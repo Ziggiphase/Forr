@@ -9,8 +9,7 @@ from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.business import Business
 from app.schemas.inbox import ConversationRead, MessageRead, MessageCreate, ConversationStatusUpdate
-from app.api.deps import get_current_active_user
-from app.models.user import User
+from app.api.deps import get_owned_business, get_owned_conversation
 from app.services import channels
 from app.services.channels import ChannelError, ChannelNotReady
 
@@ -20,11 +19,8 @@ router = APIRouter()
 async def read_conversations(
     business_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business),
 ):
-    business = await db.get(Business, business_id)
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Business not found")
         
     query = select(Conversation).where(Conversation.business_id == business_id).order_by(Conversation.last_activity_at.desc())
     conversations = (await db.execute(query)).scalars().all()
@@ -52,54 +48,29 @@ async def read_conversations(
 
 @router.get("/conversations/{conversation_id}/messages", response_model=list[MessageRead])
 async def read_messages(
-    conversation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    conversation: Conversation = Depends(get_owned_conversation),
 ):
-    conversation = await db.get(Conversation, conversation_id)
-    if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-        
-    business = await db.get(Business, conversation.business_id)
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-        
-    query = select(Message).where(Message.conversation_id == conversation_id).order_by(Message.created_at.asc())
+    query = select(Message).where(Message.conversation_id == conversation.id).order_by(Message.created_at.asc())
     result = await db.execute(query)
     return result.scalars().all()
 
 @router.put("/conversations/{conversation_id}/read")
 async def mark_conversation_read(
-    conversation_id: UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    conversation: Conversation = Depends(get_owned_conversation),
 ):
-    conversation = await db.get(Conversation, conversation_id)
-    if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-        
-    business = await db.get(Business, conversation.business_id)
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-        
     conversation.is_unread = False
     await db.commit()
     return {"status": "ok"}
 
 @router.post("/conversations/{conversation_id}/messages", response_model=MessageRead)
 async def send_manual_message(
-    conversation_id: UUID,
     message_in: MessageCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    conversation: Conversation = Depends(get_owned_conversation),
 ):
-    conversation = await db.get(Conversation, conversation_id)
-    if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-        
-    business = await db.get(Business, conversation.business_id)
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Conversation not found")
+    business = await db.get(Business, conversation.business_id)  # already loaded by the ownership check
 
     content = message_in.content.strip()
     if not content:
@@ -142,19 +113,10 @@ async def send_manual_message(
 
 @router.put("/conversations/{conversation_id}/status")
 async def update_conversation_status(
-    conversation_id: UUID,
     status_update: ConversationStatusUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    conversation: Conversation = Depends(get_owned_conversation),
 ):
-    conversation = await db.get(Conversation, conversation_id)
-    if not conversation:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-        
-    business = await db.get(Business, conversation.business_id)
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Conversation not found")
-        
     # resolved = the owner closed it; it reopens for the agent when the customer writes again.
     if status_update.status not in ["ai_handling", "manual", "needs_human", "resolved"]:
         raise HTTPException(status_code=400, detail="Invalid status")

@@ -6,10 +6,9 @@ from typing import List
 import httpx
 from pydantic import BaseModel, Field
 from app.services.paystack import list_banks, resolve_account_number, create_subaccount
-from uuid import UUID
 
 from app.database import get_db
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, get_owned_business
 from app.models.user import User
 from app.models.business import Business
 from app.config import settings
@@ -21,18 +20,10 @@ router = APIRouter()
 
 @router.put("/{business_id}/agent-config", response_model=BusinessRead)
 async def update_agent_config(
-    business_id: UUID,
     payload: BusinessAgentConfigUpdate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-        
     business.agent_knowledge = payload.agent_knowledge
     business.agent_tone = payload.agent_tone
     await db.commit()
@@ -41,18 +32,11 @@ async def update_agent_config(
 
 @router.put("/{business_id}/agent-mode", response_model=BusinessRead)
 async def update_agent_mode(
-    business_id: UUID,
     payload: BusinessAgentModeUpdate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
     """Business-wide Agent Mode switch. Off = the AI stops replying and new messages go to the owner."""
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-
     business.agent_enabled = payload.agent_enabled
     await db.commit()
     await db.refresh(business)
@@ -94,16 +78,11 @@ class BusinessDetailsUpdate(BaseModel):
 
 @router.put("/{business_id}", response_model=BusinessRead)
 async def update_business(
-    business_id: UUID,
     payload: BusinessDetailsUpdate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
     """Edit a business's details (Business settings page)."""
-    result = await db.execute(select(Business).where(Business.id == business_id, Business.owner_id == current_user.id))
-    business = result.scalar_one_or_none()
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
     for key, value in payload.model_dump().items():
         setattr(business, key, value.strip() if isinstance(value, str) else value)
     business.description = business.description or None
@@ -114,17 +93,9 @@ async def update_business(
 
 @router.delete("/{business_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_business(
-    business_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-        
     await db.delete(business)
     await db.commit()
     return None
@@ -136,18 +107,10 @@ class TelegramIntegration(BaseModel):
 
 @router.post("/{business_id}/integrations/telegram")
 async def connect_telegram(
-    business_id: UUID,
     payload: TelegramIntegration,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-        
     token = payload.token.strip()
     bot = await telegram_get_me(token)
     if not bot or not bot.get("username"):
@@ -167,17 +130,9 @@ async def connect_telegram(
 
 @router.delete("/{business_id}/integrations/telegram", status_code=status.HTTP_204_NO_CONTENT)
 async def disconnect_telegram(
-    business_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-
     if business.encrypted_telegram_token:
         # Stop Telegram sending this bot's messages to Forr.
         await telegram_remove_webhook(decrypt_token(business.encrypted_telegram_token))
@@ -213,18 +168,10 @@ async def twilio_credentials_work(sid: str, auth_token: str) -> bool:
 
 @router.post("/{business_id}/integrations/whatsapp")
 async def connect_whatsapp(
-    business_id: UUID,
     payload: WhatsAppIntegration,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-
     sid, auth_token = payload.twilio_sid.strip(), payload.twilio_auth_token.strip()
     if not await twilio_credentials_work(sid, auth_token):
         raise HTTPException(status_code=400, detail="Twilio didn't accept that Account SID and Auth Token. Check both and try again.")
@@ -238,17 +185,9 @@ async def connect_whatsapp(
 
 @router.delete("/{business_id}/integrations/whatsapp", status_code=status.HTTP_204_NO_CONTENT)
 async def disconnect_whatsapp(
-    business_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
-
     business.encrypted_twilio_sid = None
     business.encrypted_twilio_auth_token = None
     business.twilio_phone_number = None
@@ -258,15 +197,10 @@ async def disconnect_whatsapp(
 
 @router.get("/{business_id}/channels")
 async def read_channels(
-    business_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
     """Channel status for the Channels page, including the webhook address to paste into Twilio."""
-    result = await db.execute(select(Business).where(Business.id == business_id, Business.owner_id == current_user.id))
-    business = result.scalar_one_or_none()
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
     base = (settings.PUBLIC_BASE_URL or "").rstrip("/")
     return {
         "telegram": {
@@ -297,18 +231,10 @@ async def get_banks():
 
 @router.post("/{business_id}/subaccount")
 async def create_business_subaccount(
-    business_id: UUID,
     payload: SubaccountCreate,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
-    query = select(Business).where(Business.id == business_id, Business.owner_id == current_user.id)
-    result = await db.execute(query)
-    business = result.scalar_one_or_none()
-    
-    if not business:
-        raise HTTPException(status_code=404, detail="Business not found")
-        
     # Verify account
     resolve_res = await resolve_account_number(payload.account_number, payload.bank_code)
     if not resolve_res.get("status"):
@@ -359,15 +285,10 @@ async def resolve_bank_account(
 
 @router.get("/{business_id}/payout")
 async def read_payout(
-    business_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
 ):
     """The bank account customer payments settle to (only the last 4 digits of the number)."""
-    result = await db.execute(select(Business).where(Business.id == business_id, Business.owner_id == current_user.id))
-    business = result.scalar_one_or_none()
-    if not business:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Business not found")
     return {
         "connected": bool(business.paystack_subaccount_code),
         "bank_name": business.bank_name,
@@ -376,19 +297,6 @@ async def read_payout(
     }
 
 
-@router.get("/{id}", response_model=BusinessRead)
-async def read_business(
-    id: UUID,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user)
-):
-    result = await db.execute(
-        select(Business).where(
-            Business.id == id,
-            Business.owner_id == current_user.id
-        )
-    )
-    business = result.scalars().first()
-    if not business:
-        raise HTTPException(status_code=404, detail="Business not found")
+@router.get("/{business_id}", response_model=BusinessRead)
+async def read_business(business: Business = Depends(get_owned_business)):
     return business

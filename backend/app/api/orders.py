@@ -8,12 +8,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user
+from app.api.deps import get_owned_business
 from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
-from app.models.user import User
 from app.services.orders import display_status, like_term, order_code
 
 router = APIRouter()
@@ -28,11 +27,8 @@ async def list_orders(
     reference: str | None = Query(None, description="All or part of an order or Paystack reference"),
     limit: int = Query(200, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    business: Business = Depends(get_owned_business),
 ):
-    business = await db.get(Business, business_id)
-    if not business or business.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Business not found")
     if status is not None and status not in STATUSES:
         raise HTTPException(status_code=400, detail="Unknown status")
 

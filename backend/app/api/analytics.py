@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import func, text
@@ -9,8 +9,7 @@ from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
-from app.api.deps import get_current_active_user
-from app.models.user import User
+from app.api.deps import get_owned_business
 
 router = APIRouter()
 
@@ -19,12 +18,8 @@ async def get_analytics(
     business_id: UUID,
     days: int = 7,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_active_user)
+    business: Business = Depends(get_owned_business),
 ):
-    # Verify ownership
-    biz = await db.get(Business, business_id)
-    if not biz or biz.owner_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Business not found")
         
     cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
     
