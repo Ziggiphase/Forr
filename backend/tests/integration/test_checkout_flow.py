@@ -162,8 +162,8 @@ async def test_paying_takes_the_items_out_of_stock_exactly_once(business, monkey
 
     monkeypatch.setattr(orders_service, "tell_customer_paid", fake_tell)
     async with async_session() as db:
-        tote = Product(business_id=business.id, name="Tote", price=8500, quantity=5, category="Bags", status="active")
-        scarf = Product(business_id=business.id, name="Scarf", price=4000, quantity=1, category="Wear", status="active")
+        tote = Product(business_id=business.id, name="Tote", price_kobo=850_000, quantity=5, category="Bags", status="active")
+        scarf = Product(business_id=business.id, name="Scarf", price_kobo=400_000, quantity=1, category="Wear", status="active")
         db.add_all([tote, scarf])
         await db.flush()
         items = [

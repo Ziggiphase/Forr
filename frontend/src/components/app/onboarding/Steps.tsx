@@ -7,6 +7,7 @@ import { CheckCircle2, MessageCircle, Send } from "lucide-react";
 import { TelegramForm, WhatsAppForm } from "@/components/app/channels/ConnectForms";
 import { buttonClass, Card, inputClass } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
+import { nairaToKobo } from "@/lib/catalogue";
 import { naira } from "@/lib/format";
 import { businessPath, plans } from "@/lib/site";
 import type { Business } from "@/lib/types";
@@ -102,7 +103,7 @@ function WhatsAppConnect({ businessId, connected, onConnected }: { businessId: s
 
 // ---- Step 3: add products --------------------------------------------------
 
-type Added = { id: string; name: string; price: number };
+type Added = { id: string; name: string; price_kobo: number };
 
 export function ProductStep({ business, onNext }: { business: Business; onNext: () => void }) {
   const [added, setAdded] = useState<Added[]>([]);
@@ -116,14 +117,14 @@ export function ProductStep({ business, onNext }: { business: Business; onNext: 
     const price = Number(form.price);
     const quantity = Number(form.quantity);
     if (!form.name.trim()) return setError("Give the product a name.");
-    if (!Number.isFinite(price) || price <= 0) return setError("Enter a price above ₦0.");
+    if (!Number.isFinite(price) || nairaToKobo(price) <= 0) return setError("Enter a price above ₦0.");
     if (!Number.isInteger(quantity) || quantity < 0) return setError("Stock must be a whole number.");
     setBusy(true);
     try {
       // Added as "active" so the agent can sell it straight away (the agent ignores drafts).
       const product = await api<Added>(`/businesses/${business.id}/products`, {
         method: "POST",
-        json: { name: form.name.trim(), price, quantity, category: form.category, status: "active" },
+        json: { name: form.name.trim(), price_kobo: nairaToKobo(price), quantity, category: form.category, status: "active" },
       });
       setAdded([product, ...added]);
       setForm({ ...form, name: "", price: "", quantity: "1" });
@@ -185,7 +186,7 @@ export function ProductStep({ business, onNext }: { business: Business; onNext: 
           {added.map((p) => (
             <li key={p.id} className="flex items-center justify-between px-4 py-3 text-sm">
               <span className="font-medium text-ink">{p.name}</span>
-              <span className="text-slate">{naira(p.price * 100)}</span>
+              <span className="text-slate">{naira(p.price_kobo)}</span>
             </li>
           ))}
         </ul>

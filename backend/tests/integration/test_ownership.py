@@ -23,7 +23,7 @@ ROUTES = [
     ("GET", f"/api/v1/businesses/{B}/billing/status", None),
     ("POST", f"/api/v1/businesses/{B}/billing/upgrade", {"plan": "pro"}),
     ("GET", f"/api/v1/businesses/{B}/products", None),
-    ("POST", f"/api/v1/businesses/{B}/products", {"name": "x", "price": 1, "category": "x"}),
+    ("POST", f"/api/v1/businesses/{B}/products", {"name": "x", "price_kobo": 100, "category": "x"}),
     ("PUT", f"/api/v1/businesses/{B}/products/{{product}}", {"name": "stolen"}),
     ("DELETE", f"/api/v1/businesses/{B}/products/{{product}}", None),
     ("GET", f"/api/v1/businesses/{B}/conversations", None),
@@ -48,7 +48,7 @@ ROUTES = [
 async def stranger_and_ids(business):
     async with async_session() as db:
         db.add(User(name="Eve", email="eve@example.com", password_hash="x", is_active=True, is_email_verified=True))
-        product = Product(business_id=business.id, name="Bag", price=100, quantity=1, category="x", status="active")
+        product = Product(business_id=business.id, name="Bag", price_kobo=10_000, quantity=1, category="x", status="active")
         conv = Conversation(business_id=business.id, channel="telegram", customer_identifier="c1")
         db.add_all([product, conv])
         await db.commit()

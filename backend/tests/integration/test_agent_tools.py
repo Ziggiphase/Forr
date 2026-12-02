@@ -52,8 +52,8 @@ async def shop(business, monkeypatch):
     async with async_session() as db:
         biz = await db.get(Business, business.id)
         biz.paystack_subaccount_code = "ACCT_test"
-        db.add(Product(business_id=biz.id, name="Red bag", price=15000, quantity=4, category="Bags", status="active"))
-        db.add(Product(business_id=biz.id, name="Old stock", price=999, quantity=1, category="Bags", status="draft"))
+        db.add(Product(business_id=biz.id, name="Red bag", price_kobo=1_500_000, quantity=4, category="Bags", status="active"))
+        db.add(Product(business_id=biz.id, name="Old stock", price_kobo=99_900, quantity=1, category="Bags", status="draft"))
         await db.commit()
     return business
 

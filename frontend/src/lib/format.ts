@@ -1,7 +1,15 @@
 // Display helpers shared by the app pages.
 
-export const naira = (kobo: number) =>
-  new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format(kobo / 100);
+/** Whole kobo -> "₦8,500", or "₦8,500.50" when there are kobo (the same figure the agent quotes). */
+export const naira = (kobo: number) => {
+  const whole = kobo % 100 === 0;
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency: "NGN",
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: whole ? 0 : 2,
+  }).format(kobo / 100);
+};
 
 export const percent = (ratio: number) => `${Math.round(ratio * 100)}%`;
 

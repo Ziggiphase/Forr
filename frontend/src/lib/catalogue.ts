@@ -3,7 +3,7 @@
 export type Product = {
   id: string;
   name: string;
-  price: number;
+  price_kobo: number; // whole kobo; show with naira() from lib/format
   description: string | null;
   quantity: number;
   category: string;
@@ -44,11 +44,17 @@ export function parsePrice(value: unknown): number {
   return cleaned ? Number(cleaned) : NaN;
 }
 
+/** Naira the owner typed -> whole kobo for the API (prices are stored in kobo). */
+export const nairaToKobo = (amount: number) => Math.round(amount * 100);
+
+/** Whole kobo -> the naira figure to show in an input box: 850000 -> "8500", 850050 -> "8500.5". */
+export const koboToNairaInput = (kobo: number) => String(kobo / 100);
+
 export function draftProblems(d: ProductDraft): string[] {
   const problems: string[] = [];
   if (!d.name.trim()) problems.push("Missing name");
   const price = parsePrice(d.price);
-  if (!Number.isFinite(price) || price <= 0) problems.push("Missing or invalid price");
+  if (!Number.isFinite(price) || nairaToKobo(price) <= 0) problems.push("Missing or invalid price");
   const qty = Number(d.quantity || 0);
   if (!Number.isInteger(qty) || qty < 0) problems.push("Stock must be a whole number");
   return problems;
@@ -57,7 +63,7 @@ export function draftProblems(d: ProductDraft): string[] {
 export function draftToPayload(d: ProductDraft, status: "active" | "draft") {
   return {
     name: d.name.trim(),
-    price: parsePrice(d.price),
+    price_kobo: nairaToKobo(parsePrice(d.price)),
     quantity: Number(d.quantity || 0),
     category: d.category.trim() || "Other",
     description: d.description.trim() || null,

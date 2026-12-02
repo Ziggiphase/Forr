@@ -57,7 +57,7 @@ async def test_instructions_carry_the_guardrails(business):
 
 async def _product(business):
     async with async_session() as db:
-        db.add(Product(business_id=business.id, name="Tote", price=8500, quantity=5, category="Bags", status="active"))
+        db.add(Product(business_id=business.id, name="Tote", price_kobo=850_000, quantity=5, category="Bags", status="active"))
         await db.commit()
 
 
