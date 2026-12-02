@@ -44,6 +44,12 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str | None = None
     PAYSTACK_SECRET_KEY: str | None = None
     PAYSTACK_PUBLIC_KEY: str | None = None
+    # Email in production: Brevo's API over HTTPS (free hosts block SMTP). EMAIL_FROM must be a
+    # sender verified in Brevo; it defaults to SMTP_USER.
+    BREVO_API_KEY: str | None = None
+    EMAIL_FROM: str | None = None
+    EMAIL_FROM_NAME: str = "Forr"
+    # Email on your own machine: Gmail SMTP with an app password.
     SMTP_USER: str | None = None
     SMTP_PASS: str | None = None
     # Where contact-form messages go. Falls back to SMTP_USER.
