@@ -125,7 +125,7 @@ export default function ProductsPage() {
                         <span className="block font-medium text-ink">{p.name}</span>
                         {p.description && <span className="block max-w-xs truncate text-xs text-slate">{p.description}</span>}
                       </td>
-                      <td className="px-4 py-3 text-ink">{naira(p.price * 100)}</td>
+                      <td className="px-4 py-3 text-ink">{naira(p.price_kobo)}</td>
                       <td className="px-4 py-3">{p.quantity > 0 ? <span className="text-ink">{p.quantity}</span> : <Badge tone="attention">Out of stock</Badge>}</td>
                       <td className="px-4 py-3 text-slate">{p.category}</td>
                       <td className="px-4 py-3">{p.status === "active" ? <Badge tone="ok">Agent can sell</Badge> : <Badge>Draft</Badge>}</td>

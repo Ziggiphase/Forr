@@ -5,7 +5,7 @@ from datetime import datetime
 
 class ProductBase(BaseModel):
     name: str
-    price: float
+    price_kobo: int = Field(gt=0)  # whole kobo: ₦8,500 is 850000
     description: Optional[str] = None
     quantity: int = Field(default=0)
     category: str
@@ -16,7 +16,7 @@ class ProductCreate(ProductBase):
 
 class ProductUpdate(BaseModel):
     name: Optional[str] = None
-    price: Optional[float] = None
+    price_kobo: Optional[int] = Field(default=None, gt=0)
     description: Optional[str] = None
     quantity: Optional[int] = None
     category: Optional[str] = None

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Float, Integer, DateTime, ForeignKey, func
+from sqlalchemy import Column, String, Integer, DateTime, ForeignKey, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 import uuid
@@ -11,7 +11,8 @@ class Product(Base):
     business_id = Column(UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
     
     name = Column(String, nullable=False)
-    price = Column(Float, nullable=False)
+    # Whole kobo (₦1 = 100), never a float: sums and Paystack amounts stay exact. Naira only in the UI.
+    price_kobo = Column(Integer, nullable=False)
     description = Column(String, nullable=True)
     quantity = Column(Integer, nullable=False, default=0)
     category = Column(String, nullable=False)

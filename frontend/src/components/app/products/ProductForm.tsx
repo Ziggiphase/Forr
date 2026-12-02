@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { buttonClass, inputClass } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import { CATEGORIES, draftProblems, draftToPayload, type Product, type ProductDraft } from "@/lib/catalogue";
+import { CATEGORIES, draftProblems, draftToPayload, koboToNairaInput, type Product, type ProductDraft } from "@/lib/catalogue";
 
 /** Add or edit one product (the side panel on the Products page). */
 export default function ProductForm({
@@ -17,7 +17,7 @@ export default function ProductForm({
 }) {
   const [draft, setDraft] = useState<ProductDraft>({
     name: product?.name ?? "",
-    price: product ? String(product.price) : "",
+    price: product ? koboToNairaInput(product.price_kobo) : "",
     quantity: product ? String(product.quantity) : "1",
     category: product?.category ?? CATEGORIES[0],
     description: product?.description ?? "",

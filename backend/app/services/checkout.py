@@ -32,10 +32,6 @@ def build_ref_map(products: Sequence) -> dict:
     return {product_ref(i): p for i, p in enumerate(products)}
 
 
-def naira_to_kobo(amount_naira: float) -> int:
-    return int(round(float(amount_naira) * 100))
-
-
 def price_order(items: Iterable[dict], ref_map: dict) -> list[OrderLine]:
     """Turn the AI's [{"ref": "P1", "quantity": 2}, ...] into priced order lines."""
     lines: list[OrderLine] = []
@@ -58,7 +54,7 @@ def price_order(items: Iterable[dict], ref_map: dict) -> list[OrderLine]:
         if product.quantity is not None and quantity > product.quantity:
             raise CheckoutError(f"Only {product.quantity} of {product.name} in stock")
 
-        lines.append(OrderLine(str(product.id), product.name, quantity, naira_to_kobo(product.price)))
+        lines.append(OrderLine(str(product.id), product.name, quantity, product.price_kobo))
 
     if not lines:
         raise CheckoutError("No items in the order")

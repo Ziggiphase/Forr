@@ -74,12 +74,25 @@ async def test_channels_info_and_whatsapp_number(business, monkeypatch):
 async def test_bulk_import_keeps_the_status_sent(business):
     client = await _client(business)
     rows = [
-        {"name": "Tote", "price": 8500, "quantity": 3, "category": "Other", "status": "active"},
-        {"name": "Scarf", "price": 2000, "quantity": 1, "category": "Other", "status": "draft"},
+        {"name": "Tote", "price_kobo": 850_000, "quantity": 3, "category": "Other", "status": "active"},
+        {"name": "Scarf", "price_kobo": 200_000, "quantity": 1, "category": "Other", "status": "draft"},
     ]
     assert client.post(f"/api/v1/businesses/{business.id}/products/bulk", json=rows).status_code == 201
     stored = {p["name"]: p["status"] for p in client.get(f"/api/v1/businesses/{business.id}/products").json()}
     assert stored == {"Tote": "active", "Scarf": "draft"}
+
+
+async def test_prices_are_whole_kobo(business):
+    """Roadmap 13c: prices are stored and returned as whole kobo; naira is only for display."""
+    client = await _client(business)
+    url = f"/api/v1/businesses/{business.id}/products"
+    made = client.post(url, json={"name": "Tote", "price_kobo": 850_050, "quantity": 1, "category": "Bags"})
+    assert made.status_code == 201 and made.json()["price_kobo"] == 850_050
+    for bad in (8500.5, 0, -100):  # fractions of a kobo, free, negative
+        assert client.post(url, json={"name": "Bad", "price_kobo": bad, "category": "Bags"}).status_code == 422, bad
+    pid = made.json()["id"]
+    assert client.put(f"{url}/{pid}", json={"price_kobo": 0}).status_code == 422
+    assert client.put(f"{url}/{pid}", json={"price_kobo": 900_000}).json()["price_kobo"] == 900_000
 
 
 async def test_upload_rejects_big_and_unknown_files(business):

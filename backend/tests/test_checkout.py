@@ -12,13 +12,13 @@ from app.services.checkout import (
 )
 
 
-def _product(name, price, quantity=10):
-    return SimpleNamespace(id=uuid.uuid4(), name=name, price=price, quantity=quantity)
+def _product(name, price_kobo, quantity=10):
+    return SimpleNamespace(id=uuid.uuid4(), name=name, price_kobo=price_kobo, quantity=quantity)
 
 
 @pytest.fixture
 def ref_map():
-    return build_ref_map([_product("Red Bag", 15000.0), _product("Ankara Fabric", 2500.5, quantity=3)])
+    return build_ref_map([_product("Red Bag", 1_500_000), _product("Ankara Fabric", 250_050, quantity=3)])
 
 
 def test_total_comes_from_catalogue(ref_map):

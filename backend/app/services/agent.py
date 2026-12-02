@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from app.database import async_session
 from app.models.business import Business
-from app.services.checkout import CheckoutError, build_ref_map, format_naira, naira_to_kobo, order_total_kobo, price_order, product_ref
+from app.services.checkout import CheckoutError, build_ref_map, format_naira, order_total_kobo, price_order, product_ref
 from app.models.product import Product
 from app.models.subscription import Subscription
 from app.models.conversation import Conversation
@@ -58,7 +58,7 @@ def build_agent_payload(business, products, history: list[dict] | None, incoming
         catalogue_text += "No active products available at the moment.\n"
     else:
         for i, p in enumerate(products):
-            catalogue_text += f"- [{product_ref(i)}] {p.name} | Category: {p.category} | Price: {format_naira(naira_to_kobo(p.price))} | Stock: {p.quantity} | Desc: {p.description or 'None'}\n"
+            catalogue_text += f"- [{product_ref(i)}] {p.name} | Category: {p.category} | Price: {format_naira(p.price_kobo)} | Stock: {p.quantity} | Desc: {p.description or 'None'}\n"
 
     # Construct the knowledge context
     knowledge_text = build_knowledge_text(business.agent_knowledge)
