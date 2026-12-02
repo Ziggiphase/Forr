@@ -17,7 +17,8 @@ from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
-from app.services.orders import chat_link, check_with_paystack, display_status
+from app.services.delivery import D, DeliveryError, change_delivery, delivery_summary
+from app.services.orders import chat_link, check_with_paystack, display_status, order_code
 from app.services.paystack import initialize_transaction
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,8 @@ async def _summary(db: AsyncSession, payment: Payment, include_chat_link: bool =
         "created_at": payment.created_at.isoformat() if payment.created_at else None,
         "paid_at": payment.paid_at.isoformat() if payment.paid_at else None,
         "chat_link": await chat_link(business, channel) if include_chat_link and business else None,
+        "order_reference": order_code(payment),
+        **delivery_summary(payment),
     }
 
 
@@ -110,3 +113,16 @@ async def payment_status(reference: str, db: AsyncSession = Depends(get_db)):
     if failed and summary["status"] == "pending":
         summary["status"] = "failed"
     return summary
+
+
+@router.post("/pay/{reference}/received")
+async def confirm_received(reference: str, db: AsyncSession = Depends(get_db)):
+    """The customer confirms they got their order from the rider: the order is complete.
+    Tapping twice is fine."""
+    payment = await _order(db, reference)
+    if payment.delivery_status != D.RECEIVED:
+        try:
+            await change_delivery(db, payment, D.RECEIVED)
+        except DeliveryError:
+            raise HTTPException(status_code=409, detail="This order isn't out for delivery yet.")
+    return await _summary(db, payment, include_chat_link=True)

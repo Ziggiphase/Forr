@@ -5,6 +5,7 @@ Orders are stored as payments for now; the blueprint's separate Order record com
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +14,8 @@ from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
+from app.models.rider import Rider
+from app.services.delivery import OWNER_STEPS, DeliveryError, change_delivery, delivery_summary
 from app.services.orders import display_status, like_term, order_code
 
 router = APIRouter()
@@ -58,6 +61,38 @@ async def list_orders(
             "items": p.items or [],
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+            **delivery_summary(p),
         }
         for p, customer_name in rows
     ]
+
+
+class DeliveryUpdate(BaseModel):
+    status: str  # preparing, with_rider or delivered
+    rider_id: UUID | None = None
+
+
+@router.post("/businesses/{business_id}/orders/{order_id}/delivery")
+async def update_delivery(
+    order_id: UUID,
+    body: DeliveryUpdate,
+    db: AsyncSession = Depends(get_db),
+    business: Business = Depends(get_owned_business),
+):
+    """Owner moves a paid order along: rider assigned, handed to the rider, or delivered.
+    The customer is told in their chat at each step. Only the customer can confirm receipt."""
+    payment = await db.get(Payment, order_id)
+    if payment is None or payment.business_id != business.id:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if body.status not in OWNER_STEPS:
+        raise HTTPException(status_code=400, detail="Unknown delivery step")
+    rider = None
+    if body.rider_id:
+        rider = await db.get(Rider, body.rider_id)
+        if rider is None or rider.owner_id != business.owner_id:
+            raise HTTPException(status_code=404, detail="Rider not found")
+    try:
+        await change_delivery(db, payment, body.status, rider)
+    except DeliveryError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"id": str(payment.id), "order_reference": order_code(payment), **delivery_summary(payment)}

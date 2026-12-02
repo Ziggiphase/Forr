@@ -291,6 +291,9 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
                 <Link href="/dashboard/account" className="block rounded-lg px-3 py-2 text-sm text-ink hover:bg-warm">
                   Account
                 </Link>
+                <Link href="/dashboard/riders" className="block rounded-lg px-3 py-2 text-sm text-ink hover:bg-warm">
+                  Delivery riders
+                </Link>
                 <button
                   type="button"
                   onClick={signOut}

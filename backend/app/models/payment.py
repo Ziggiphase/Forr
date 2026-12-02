@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime, ForeignKey, Integer, func
+from sqlalchemy import CheckConstraint, Column, String, DateTime, ForeignKey, Integer, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 import uuid
 from app.models.base import Base
@@ -27,3 +27,19 @@ class Payment(Base):
     customer_email = Column(String, nullable=True)
     # Paystack payment page for the current attempt, reused if the customer reloads checkout.
     checkout_url = Column(String, nullable=True)
+
+    # Delivery after payment (services/delivery.py): empty until the owner starts it, then
+    # preparing -> with_rider -> received (customer confirmed), or delivered (owner marked it).
+    delivery_status = Column(String, nullable=True)
+    rider_id = Column(UUID(as_uuid=True), ForeignKey("riders.id", ondelete="SET NULL"), nullable=True, index=True)
+    # The rider's details as the customer was told them, kept even if the rider is edited or removed.
+    rider = Column(JSONB, nullable=True)
+    delivery_updated_at = Column(DateTime(timezone=True), nullable=True)
+    received_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "delivery_status IS NULL OR delivery_status IN ('preparing', 'with_rider', 'delivered', 'received')",
+            name="ck_payments_delivery_status",
+        ),
+    )

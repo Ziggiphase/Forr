@@ -181,25 +181,35 @@ async def recheck_open_payments() -> int:
     return confirmed
 
 
-async def tell_customer_paid(db: AsyncSession, payment: Payment) -> None:
-    """Send 'Payment received' in the chat the order came from, and keep it in the Inbox."""
+def order_page_link(payment: Payment) -> str | None:
+    """The customer's order page (receipt and delivery progress); None for orders made before links."""
+    return f"{checkout_link(payment.reference)}/done" if payment.reference else None
+
+
+async def message_customer(db: AsyncSession, payment: Payment, text: str) -> bool:
+    """Send a message in the chat the order came from and keep it in the Inbox. False if it couldn't be sent."""
     if not payment.conversation_id:
-        return
+        return False
     conversation = await db.get(Conversation, payment.conversation_id)
     business = await db.get(Business, payment.business_id)
     if not conversation or not business:
-        return
-    text = f"Payment received: {format_naira(payment.amount)}. Thank you! Your order reference is {order_code(payment)}."
-
+        return False
     try:
         await channels.send_text(business, conversation.channel, conversation.customer_identifier, text)
     except ChannelError as e:
-        logger.warning(f"Payment confirmation for {payment.paystack_reference} was not delivered to the chat: {e}")
-        return
+        logger.warning(f"Message about order {payment.paystack_reference} was not delivered to the chat: {e}")
+        return False
     now = datetime.now(timezone.utc)
     db.add(Message(conversation_id=conversation.id, sender_type="ai", content=text, created_at=now))
     conversation.last_activity_at = now
     await db.commit()
+    return True
+
+
+async def tell_customer_paid(db: AsyncSession, payment: Payment) -> None:
+    """Send 'Payment received' in the chat the order came from, and keep it in the Inbox."""
+    text = f"Payment received: {format_naira(payment.amount)}. Thank you! Your order reference is {order_code(payment)}."
+    await message_customer(db, payment, text)
 
 
 async def chat_link(business: Business, channel: str | None) -> str | None:

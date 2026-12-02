@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { CircleCheck, CircleX, Loader2, MessageCircle } from "lucide-react";
+import DeliveryTracker from "@/components/pay/DeliveryTracker";
 import { fetchOrder, Lines, naira, NotFound, Panel, type PublicOrder, shortRef, Shop } from "@/components/pay/Order";
 
 // Site Blueprint: Receipt card. "Paid" is shown only once Forr has confirmed with Paystack,
@@ -74,7 +75,7 @@ export default function ReceiptPage() {
       <Panel>
         <div className="flex flex-col items-center text-center">
           <CircleCheck className="h-12 w-12 text-coral" aria-hidden />
-          <h1 className="mt-3 text-2xl font-semibold text-ink">Payment received</h1>
+          <h1 className="mt-3 text-2xl font-semibold text-ink">{o.delivery_status === "received" ? "Order complete" : "Payment received"}</h1>
           <p className="mt-1 text-sm text-slate">
             {naira(o.amount_kobo)} paid to {o.business_name}
             {o.paid_at && ` on ${new Date(o.paid_at).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`}.
@@ -84,6 +85,7 @@ export default function ReceiptPage() {
           <Lines order={o} />
           <p className="mt-4 text-xs text-slate">Order reference {shortRef(o.reference)}</p>
         </div>
+        <DeliveryTracker order={o} onChange={(order) => setView({ kind: "order", order, stillChecking: false })} />
         {backToChat}
       </Panel>
     );
