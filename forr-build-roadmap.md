@@ -8,7 +8,7 @@ Each item below was checked against the code, not by running the app. Key: `[x]`
 
 | Phase | State |
 |---|---|
-| 0 — Foundation | Done, except hosting (0.4, now part of 13a) |
+| 0 — Foundation | Done (hosting moved to 13a, now live) |
 | 1 — User accounts | Done; the email-verification token needs fixing |
 | 2 — Dashboard shell | Done; the AI status indicator is a placeholder |
 | 3 — Business registration | Done |
@@ -409,9 +409,10 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
   **Status:** CORS reads `CORS_ORIGINS` (defaults to `FRONTEND_URL`); `PUBLIC_BASE_URL` gets set on Render.
 - [x] Switch Telegram from polling to a webhook (`setWebhook` with a `secret_token`, checked on every request) and remove the poller from the API process.
   **Status:** connecting a bot sets its webhook with a per-business secret; the poller now only runs when `PUBLIC_BASE_URL` is empty (local development). Owners paste only the BotFather token; the Channels page links to BotFather and shows the bot's t.me link.
-- [ ] Point the Twilio sandbox at the deployed URL instead of ngrok.
+- [x] Point the Twilio sandbox at the deployed URL instead of ngrok.
+  **Status:** replies are sent from the number the customer wrote to (the signed webhook's `To`), after a mistyped number made Twilio refuse them with error 63007.
 
-**13a progress (2 Dec 2026):** signup with email verification and a Telegram AI reply work on the live site with the laptop off. WhatsApp on the live site is still to check.
+**13a confirmed (2 Dec 2026):** on the live site with the laptop off: signup with email verification, then an AI reply on Telegram and on WhatsApp.
 
 **✅ Confirm 13a before moving on:** sign up on the live site, create a business, and get an AI reply on both Telegram and WhatsApp with your laptop switched off.
 
