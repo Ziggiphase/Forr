@@ -48,12 +48,12 @@ async def test_orders_list_and_filter(business):
 
     orders = client.get(f"/api/v1/businesses/{business.id}/orders").json()
     assert len(orders) == 3
-    first_paid = next(o for o in orders if o["reference"] == "paid-1")
+    first_paid = next(o for o in orders if o["paystack_reference"] == "paid-1")
     assert first_paid["customer"] == "Kemi" and first_paid["conversation_id"]
     assert [i["name"] for i in first_paid["items"]] == ["Tote", "Scarf"]
 
     pending = client.get(f"/api/v1/businesses/{business.id}/orders", params={"status": "pending"}).json()
-    assert [o["reference"] for o in pending] == ["pending-1"]
+    assert [o["paystack_reference"] for o in pending] == ["pending-1"]
     assert client.get(f"/api/v1/businesses/{business.id}/orders", params={"status": "weird"}).status_code == 400
 
 
@@ -147,3 +147,23 @@ async def test_profile_rename_and_password_change_without_a_usable_password(busi
     assert client.put("/api/v1/users/me", json={"name": "New Name"}).json()["name"] == "New Name"
     res = client.post("/api/v1/users/me/password", json={"current_password": "guess-123", "new_password": "new-password-2"})
     assert res.status_code == 400
+
+
+async def test_an_order_can_be_found_by_the_reference_the_customer_quotes(business):
+    async with async_session() as db:
+        db.add_all([
+            Payment(business_id=business.id, amount=850_000, reference="forr_abcdefgh7k2Qx9ab", paystack_reference="forr_abcdefgh7k2Qx9ab-1a2b3c", status="success"),
+            Payment(business_id=business.id, amount=400_000, reference="forr_zzzzzzzz_50%_off", paystack_reference="other-ref", status="pending"),
+        ])
+        await db.commit()
+    client = await _client(business)
+    base = f"/api/v1/businesses/{business.id}/orders"
+
+    [order] = client.get(base, params={"reference": "7K2QX9AB"}).json()  # as printed in the chat: upper case
+    assert order["order_reference"] == "7K2QX9AB" and order["paystack_reference"] == "forr_abcdefgh7k2Qx9ab-1a2b3c"
+    assert [o["order_reference"] for o in client.get(base, params={"reference": "50%"}).json()] == ["_50%_OFF"]
+    assert client.get(base, params={"reference": "%"}).json()[0]["order_reference"] == "_50%_OFF"  # % is literal, not "anything"
+
+    found = client.get("/api/v1/search", params={"q": "7k2qx9ab"}).json()["orders"]
+    assert [(o["order_reference"], o["business_id"]) for o in found] == [("7K2QX9AB", str(business.id))]
+    assert client.get("/api/v1/search", params={"q": "7k2"}).json()["orders"] == []  # too short to search orders

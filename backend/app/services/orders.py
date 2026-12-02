@@ -35,6 +35,18 @@ def new_reference() -> str:
     return f"forr_{secrets.token_urlsafe(16)}"
 
 
+def order_code(payment: Payment) -> str:
+    """The short order reference customers see in the chat and on the receipt, e.g. 7K2QX9AB.
+    It's the end of the link's reference (or the Paystack reference, for orders made before links)."""
+    return (payment.reference or payment.paystack_reference or "")[-8:].upper()
+
+
+def like_term(text: str) -> str:
+    """A case-insensitive 'contains' pattern for ilike(..., escape="\\"), with % and _ taken literally."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def checkout_link(reference: str) -> str:
     return f"{settings.FRONTEND_URL.rstrip('/')}/pay/{reference}"
 
@@ -137,7 +149,7 @@ async def tell_customer_paid(db: AsyncSession, payment: Payment) -> None:
     business = await db.get(Business, payment.business_id)
     if not conversation or not business:
         return
-    text = f"Payment received: {format_naira(payment.amount)}. Thank you! Your order reference is {(payment.reference or payment.paystack_reference)[-8:].upper()}."
+    text = f"Payment received: {format_naira(payment.amount)}. Thank you! Your order reference is {order_code(payment)}."
 
     try:
         await channels.send_text(business, conversation.channel, conversation.customer_identifier, text)
