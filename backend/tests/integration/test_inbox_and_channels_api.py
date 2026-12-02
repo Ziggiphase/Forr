@@ -86,13 +86,40 @@ async def test_upload_rejects_big_and_unknown_files(business):
     client = await _client(business)
     big = client.post(f"/api/v1/businesses/{business.id}/products/upload/parse", files={"file": ("big.csv", b"a" * (5 * 1024 * 1024 + 1))})
     assert big.status_code == 400 and "5 MB" in big.json()["detail"]
-    odd = client.post(f"/api/v1/businesses/{business.id}/products/upload/parse", files={"file": ("list.txt", b"name,price")})
-    assert odd.status_code == 400 and "Unsupported" in odd.json()["detail"]
+    for name in ("list.txt", "catalogue.pdf", "catalogue.docx"):  # only CSV and Excel
+        odd = client.post(f"/api/v1/businesses/{business.id}/products/upload/parse", files={"file": (name, b"name,price")})
+        assert odd.status_code == 400 and "CSV file or an Excel file" in odd.json()["detail"], name
     csv = client.post(
         f"/api/v1/businesses/{business.id}/products/upload/parse",
         files={"file": ("LIST.CSV", b"Product,Price\nTote,8500\n")},
     )
     assert csv.status_code == 200 and csv.json()["data"] == [{"Product": "Tote", "Price": "8500"}]
+    # Excel on Windows saves "CSV" as Windows-1252, not UTF-8.
+    excel_csv = client.post(
+        f"/api/v1/businesses/{business.id}/products/upload/parse",
+        files={"file": ("list.csv", "Product name,Description\nCafé chair,Naïve oak\n".encode("cp1252"))},
+    )
+    assert excel_csv.status_code == 200 and excel_csv.json()["data"] == [{"Product name": "Café chair", "Description": "Naïve oak"}]
+
+
+async def test_the_excel_template_layout_is_read(business):
+    import io
+
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["Product name", "Stock", "Description", "Price (₦)"])
+    sheet.append(["Ankara tote bag", 12, "Hand-sewn, 40 x 35 cm", 8500])
+    buffer = io.BytesIO()
+    book.save(buffer)
+    client = await _client(business)
+    res = client.post(f"/api/v1/businesses/{business.id}/products/upload/parse", files={"file": ("products.xlsx", buffer.getvalue())})
+    assert res.status_code == 200
+    assert res.json() == {
+        "headers": ["Product name", "Stock", "Description", "Price (₦)"],
+        "data": [{"Product name": "Ankara tote bag", "Stock": 12, "Description": "Hand-sewn, 40 x 35 cm", "Price (₦)": 8500}],
+    }
 
 
 async def test_a_reply_the_channel_rejects_is_not_saved(business, monkeypatch):

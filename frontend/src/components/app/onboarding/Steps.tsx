@@ -191,7 +191,7 @@ export function ProductStep({ business, onNext }: { business: Business; onNext: 
         </ul>
       )}
       <p className="mt-6 text-sm text-slate">
-        Have a spreadsheet, PDF or Word file?{" "}
+        Have your products in a spreadsheet?{" "}
         <Link href={businessPath(business.id, "products")} className="font-medium text-coral">
           Upload it on the Products page
         </Link>{" "}

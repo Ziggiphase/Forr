@@ -5,9 +5,9 @@ import { FileUp, Trash2 } from "lucide-react";
 import { buttonClass, inputClass } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
 import { draftProblems, draftToPayload, FIELDS, guessColumns, type FieldKey, type ProductDraft } from "@/lib/catalogue";
+import ImportExamples from "./ImportExamples";
 
 type Parsed = { headers: string[]; data: Record<string, unknown>[] };
-const AI_READ = /\.(pdf|docx)$/i;
 
 /** Upload a file → check what was read (fix or remove rows) → import (Site Blueprint: Products card). */
 export default function ProductUpload({ businessId, onImported }: { businessId: string; onImported: (count: number) => void }) {
@@ -101,14 +101,14 @@ export default function ProductUpload({ businessId, onImported }: { businessId: 
 
   if (!parsed || !columns) {
     return (
-      <form onSubmit={read} className="space-y-4">
+      <form onSubmit={read} className="space-y-6">
+        <ImportExamples />
         <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border-2 border-dashed border-line px-6 py-10 text-center hover:border-coral">
           <FileUp className="h-8 w-8 text-coral" aria-hidden />
           <span className="font-medium text-ink">{file ? file.name : "Choose a file"}</span>
-          <span className="text-sm text-slate">CSV, Excel (.xlsx), PDF or Word (.docx), up to 5 MB</span>
-          <input type="file" accept=".csv,.xlsx,.pdf,.docx" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          <span className="text-sm text-slate">CSV or Excel (.xlsx), up to 5 MB</span>
+          <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         </label>
-        {file && AI_READ.test(file.name) && <p className="text-sm text-slate">PDF and Word files are read by AI, which can take up to a minute. You&apos;ll check every row before anything is saved.</p>}
         {errorBox}
         <button type="submit" disabled={!file || busy !== null} className={`${buttonClass.primary} w-full py-3`}>
           {busy === "reading" ? "Reading your file…" : "Read file"}
@@ -121,26 +121,24 @@ export default function ProductUpload({ businessId, onImported }: { businessId: 
 
   return (
     <div className="space-y-5">
-      {!AI_READ.test(file?.name ?? "") && (
-        <fieldset>
-          <legend className="text-sm font-semibold text-ink">Match your columns</legend>
-          <div className="mt-2 grid gap-3 sm:grid-cols-5">
-            {FIELDS.map((f) => (
-              <label key={f.key} className="block text-xs font-medium text-slate">
-                {f.label}
-                <select value={columns[f.key]} onChange={(e) => remap(f.key, e.target.value)} className={inputClass}>
-                  <option value="">(none)</option>
-                  {parsed.headers.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
+      <fieldset>
+        <legend className="text-sm font-semibold text-ink">Match your columns</legend>
+        <div className="mt-2 grid gap-3 sm:grid-cols-5">
+          {FIELDS.map((f) => (
+            <label key={f.key} className="block text-xs font-medium text-slate">
+              {f.label}
+              <select value={columns[f.key]} onChange={(e) => remap(f.key, e.target.value)} className={inputClass}>
+                <option value="">(none)</option>
+                {parsed.headers.map((h) => (
+                  <option key={h} value={h}>
+                    {h}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+      </fieldset>
 
       <p className="text-sm text-slate">
         Found {rows.length} product{rows.length === 1 ? "" : "s"}. Fix or remove the rows marked in coral; only complete rows are imported.
