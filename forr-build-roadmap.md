@@ -401,15 +401,17 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 
 **13a — Deploy** *(replaces 0.4)*
 *Decided 30 Nov 2026: free to start - frontend on **Vercel** (Hobby), backend on **Render** (free web service, kept awake by an uptime ping), database on **Neon** (free Postgres). The local Docker Postgres stays the development database; production starts empty and `alembic upgrade head` runs on each deploy. Move to paid tiers when Forr charges customers.*
-- [~] Pick Railway or Render and create three services: managed Postgres, the backend and the frontend. Put every env var from `.env.example` in the host's settings, never in git.
-  **Status:** config is in the repo (`render.yaml`, env-driven `BACKEND_URL` in `frontend/next.config.ts`, Neon URLs accepted as-is); step-by-step in `docs/deploy.md`. Waiting on the accounts being created.
+- [x] Pick Railway or Render and create three services: managed Postgres, the backend and the frontend. Put every env var from `.env.example` in the host's settings, never in git.
+  **Status:** live since 2 Dec 2026: Neon (Frankfurt), Render `forr-backend` (Frankfurt), Vercel `forr-phi.vercel.app`; steps in `docs/deploy.md`. Email goes through Brevo's API because Render's free plan blocks SMTP.
 - [x] Run `alembic upgrade head` automatically on each deploy.
   **Status:** part of the Render start command.
-- [~] Set `PUBLIC_BASE_URL` to the real backend URL, and read CORS origins from an env var instead of hardcoding `localhost:3000`.
+- [x] Set `PUBLIC_BASE_URL` to the real backend URL, and read CORS origins from an env var instead of hardcoding `localhost:3000`.
   **Status:** CORS reads `CORS_ORIGINS` (defaults to `FRONTEND_URL`); `PUBLIC_BASE_URL` gets set on Render.
 - [x] Switch Telegram from polling to a webhook (`setWebhook` with a `secret_token`, checked on every request) and remove the poller from the API process.
   **Status:** connecting a bot sets its webhook with a per-business secret; the poller now only runs when `PUBLIC_BASE_URL` is empty (local development). Owners paste only the BotFather token; the Channels page links to BotFather and shows the bot's t.me link.
 - [ ] Point the Twilio sandbox at the deployed URL instead of ngrok.
+
+**13a progress (2 Dec 2026):** signup with email verification and a Telegram AI reply work on the live site with the laptop off. WhatsApp on the live site is still to check.
 
 **✅ Confirm 13a before moving on:** sign up on the live site, create a business, and get an AI reply on both Telegram and WhatsApp with your laptop switched off.
 
