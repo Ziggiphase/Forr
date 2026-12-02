@@ -13,6 +13,7 @@ from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.payment import Payment
+from app.models.usage_event import UsageEvent
 from app.models.user import User
 
 
@@ -51,6 +52,7 @@ async def test_stats_users_and_businesses(business):
         await db.flush()
         db.add(Message(conversation_id=conv.id, sender_type="customer", content="My card number is 1234", tokens_used=0))
         db.add(Message(conversation_id=conv.id, sender_type="ai", content="Thanks", tokens_used=120))
+        db.add(UsageEvent(business_id=business.id, conversation_id=conv.id, feature="agent_reply", prompt_tokens=100, completion_tokens=20, total_tokens=120))
         db.add(Payment(business_id=business.id, amount=500_000, paystack_reference="r-1", status="success", paid_at=datetime.now(timezone.utc)))
         await db.commit()
     await _admin()
@@ -65,9 +67,9 @@ async def test_stats_users_and_businesses(business):
     assert len(users) == 1 and users[0]["businesses"] == 1
 
     rows = client.get("/api/v1/admin/businesses").json()
-    assert rows[0]["conversations_this_month"] == 1 and rows[0]["limit"] == 50
+    assert rows[0]["conversations_this_month"] == 1 and rows[0]["limit"] == 50 and rows[0]["tokens_used"] == 120
     detail = client.get(f"/api/v1/admin/businesses/{business.id}")
-    assert detail.status_code == 200
+    assert detail.status_code == 200 and detail.json()["tokens_used"] == 120
     assert "1234" not in detail.text and "card number" not in detail.text  # never message contents
 
 

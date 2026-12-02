@@ -19,9 +19,9 @@ from app.database import get_db
 from app.models.audit_log import AuditLog
 from app.models.business import Business
 from app.models.conversation import Conversation
-from app.models.message import Message
 from app.models.payment import Payment
 from app.models.product import Product
+from app.models.usage_event import UsageEvent
 from app.models.user import User
 from app.services.orders import confirm_payment, display_status
 from app.services.paystack import verify_transaction
@@ -65,7 +65,7 @@ async def stats(db: AsyncSession = Depends(get_db)):
         "businesses": len(businesses),
         "businesses_by_plan": by_plan,
         "conversations_this_month": (await db.execute(select(func.count(Conversation.id)).where(Conversation.created_at >= start))).scalar() or 0,
-        "tokens_this_month": int((await db.execute(select(func.coalesce(func.sum(Message.tokens_used), 0)).where(Message.created_at >= start))).scalar() or 0),
+        "tokens_this_month": int((await db.execute(select(func.coalesce(func.sum(UsageEvent.total_tokens), 0)).where(UsageEvent.created_at >= start))).scalar() or 0),
         "payments_this_month": {
             "paid_count": paid[0],
             "paid_kobo": int(paid[1]),
@@ -152,10 +152,16 @@ async def list_businesses(q: str | None = Query(None, max_length=100), db: Async
         .group_by(Conversation.business_id)
         .subquery()
     )
+    tokens = (
+        select(UsageEvent.business_id, func.sum(UsageEvent.total_tokens).label("n"))
+        .group_by(UsageEvent.business_id)
+        .subquery()
+    )
     query = (
-        select(Business, User.email, func.coalesce(usage.c.n, 0))
+        select(Business, User.email, func.coalesce(usage.c.n, 0), func.coalesce(tokens.c.n, 0))
         .join(User, User.id == Business.owner_id)
         .outerjoin(usage, usage.c.business_id == Business.id)
+        .outerjoin(tokens, tokens.c.business_id == Business.id)
         .options(selectinload(Business.subscription))
         .order_by(Business.created_at.desc())
         .limit(200)
@@ -173,9 +179,9 @@ async def list_businesses(q: str | None = Query(None, max_length=100), db: Async
             "agent_enabled": b.agent_enabled,
             "conversations_this_month": n,
             "limit": b.conversation_limit,
-            "tokens_used": b.total_tokens_used or 0,
+            "tokens_used": int(tokens_used),
         }
-        for b, owner_email, n in (await db.execute(query)).all()
+        for b, owner_email, n, tokens_used in (await db.execute(query)).all()
     ]
 
 
@@ -206,7 +212,7 @@ async def read_business(business_id: UUID, db: AsyncSession = Depends(get_db)):
         "channels": {"whatsapp": b.is_whatsapp_connected, "telegram": b.is_telegram_connected},
         "payout_connected": bool(b.paystack_subaccount_code),
         "agent_enabled": b.agent_enabled,
-        "tokens_used": b.total_tokens_used or 0,
+        "tokens_used": int((await db.execute(select(func.coalesce(func.sum(UsageEvent.total_tokens), 0)).where(UsageEvent.business_id == b.id))).scalar() or 0),
     }
 
 

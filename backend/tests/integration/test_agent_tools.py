@@ -1,13 +1,15 @@
 """The agent's tool flow with Groq stubbed out (roadmap 13d): reply, hand-off, resolve, payment link."""
+import asyncio
 import json
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.database import async_session
 from app.models.business import Business
 from app.models.payment import Payment
 from app.models.product import Product
+from app.models.usage_event import UsageEvent
 from app.services import agent as agent_module
 from app.services.agent import AgentUnavailable, generate_agent_response
 
@@ -35,7 +37,7 @@ class FakeGroq:
             status_code = fake.status
 
             def json(self):
-                return {"choices": [{"message": fake.message}], "usage": {"total_tokens": fake.tokens}}
+                return {"choices": [{"message": fake.message}], "usage": {"total_tokens": fake.tokens, "prompt_tokens": fake.tokens - 17, "completion_tokens": 17}}
 
         return Res()
 
@@ -71,7 +73,17 @@ async def test_plain_reply_uses_only_active_products_and_counts_tokens(shop, mon
     tools = {t["function"]["name"] for t in fake.requests[0]["tools"]}
     assert tools == {"escalate_to_human", "mark_resolved", "generate_payment_link"}
     async with async_session() as db:
-        assert (await db.get(Business, shop.id)).total_tokens_used == 77
+        events = (await db.execute(select(UsageEvent).where(UsageEvent.business_id == shop.id))).scalars().all()
+    assert [(e.total_tokens, e.prompt_tokens, e.completion_tokens, e.model) for e in events] == [(77, 60, 17, "openai/gpt-oss-120b")]
+
+
+async def test_two_replies_at_the_same_moment_both_count(shop, monkeypatch):
+    """Roadmap 13c: the old read-modify-write counter could lose one of these."""
+    _install(monkeypatch, FakeGroq({"content": "Hi!"}, tokens=40))
+    await asyncio.gather(*(generate_agent_response(shop.id, f"Hello {i}") for i in range(2)))
+    async with async_session() as db:
+        total = (await db.execute(select(func.sum(UsageEvent.total_tokens)).where(UsageEvent.business_id == shop.id))).scalar()
+    assert total == 80
 
 
 async def test_escalate_and_resolve_tools(shop, monkeypatch):

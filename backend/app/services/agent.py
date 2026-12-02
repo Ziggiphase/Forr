@@ -13,6 +13,7 @@ from app.services.checkout import CheckoutError, build_ref_map, format_naira, na
 from app.models.product import Product
 from app.models.subscription import Subscription
 from app.models.conversation import Conversation
+from app.models.usage_event import UsageEvent
 from app.services.email import send_email
 from app.services.orders import checkout_link, create_order
 
@@ -168,6 +169,25 @@ TONE: {tone}
     return payload
 
 
+async def record_usage(business_id, conversation_id, model: str | None, usage: dict) -> None:
+    """One row per AI call, never a read-modify-write counter, so concurrent replies all count.
+    A failed write is logged: it must never cost the customer their reply."""
+    try:
+        async with async_session() as db:
+            db.add(UsageEvent(
+                business_id=business_id,
+                conversation_id=conversation_id,
+                feature="agent_reply",
+                model=model,
+                prompt_tokens=usage.get("prompt_tokens", 0) or 0,
+                completion_tokens=usage.get("completion_tokens", 0) or 0,
+                total_tokens=usage.get("total_tokens", 0) or 0,
+            ))
+            await db.commit()
+    except Exception:
+        logger.exception(f"Could not record token usage for business {business_id}")
+
+
 async def generate_agent_response(business_id: str, incoming_message: str, conversation_id: str = None, customer_identifier: str = None, history: list[dict] | None = None) -> tuple[str | None, bool, bool, bool, int]:
     """
     Generates an AI response based on the business's catalogue and knowledge base.
@@ -248,19 +268,11 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
                 logger.error(f"Groq API Error: {data}")
                 raise AgentUnavailable(f"Groq answered {res.status_code}")
 
-            total_tokens = 0
-            if "usage" in data:
-                total_tokens = data["usage"].get("total_tokens", 0)
-            elif "x_groq" in data and "usage" in data["x_groq"]:
-                total_tokens = data["x_groq"]["usage"].get("total_tokens", 0)
+            usage = data.get("usage") or (data.get("x_groq") or {}).get("usage") or {}
+            total_tokens = usage.get("total_tokens", 0) or 0
 
             if total_tokens > 0:
-                async with async_session() as db:
-                    biz_res = await db.execute(select(Business).where(Business.id == business_id))
-                    biz = biz_res.scalar_one_or_none()
-                    if biz:
-                        biz.total_tokens_used += total_tokens
-                        await db.commit()
+                await record_usage(business_id, conversation_id, payload.get("model"), usage)
 
             message_data = data["choices"][0]["message"]
             

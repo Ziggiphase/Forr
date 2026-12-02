@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, String, DateTime, func, ForeignKey, Integer, text
+from sqlalchemy import Boolean, Column, String, DateTime, func, ForeignKey, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 import uuid
@@ -36,7 +36,6 @@ class Business(Base):
     agent_enabled = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     # When the owner was last told the conversation limit was reached (once per billing period).
     limit_notified_at = Column(DateTime(timezone=True), nullable=True)
-    total_tokens_used = Column(Integer, nullable=False, default=0)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
