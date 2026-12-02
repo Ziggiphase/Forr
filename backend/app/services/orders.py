@@ -8,9 +8,10 @@ Flow (Site Blueprint: Checkout and Receipt cards):
 import logging
 import secrets
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -19,6 +20,7 @@ from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.payment import Payment
+from app.models.product import Product
 from app.services.checkout import format_naira
 from app.services import channels
 from app.services.channels import ChannelError
@@ -84,9 +86,24 @@ async def confirm_payment(db: AsyncSession, payment: Payment, paid_amount_kobo: 
     if paid_amount_kobo < payment.amount:
         logger.warning(f"Payment {payment.paystack_reference} paid {paid_amount_kobo} kobo, expected {payment.amount}; leaving it pending")
         return False
-    payment.status = "success"
-    payment.paid_at = datetime.now(timezone.utc)
+    # Claim the confirmation in one statement: the webhook, the receipt page and the worker's
+    # re-check can all arrive at once, and only one of them may mark it paid and take stock.
+    paid_at = datetime.now(timezone.utc)
+    claimed = (
+        await db.execute(
+            update(Payment)
+            .where(Payment.id == payment.id, Payment.status != "success")
+            .values(status="success", paid_at=paid_at)
+            .returning(Payment.id)
+        )
+    ).scalar_one_or_none()
+    if claimed is None:
+        await db.rollback()
+        await db.refresh(payment)
+        return False
+    await take_stock(db, payment)
     await db.commit()
+    await db.refresh(payment)
     logger.info(f"Customer payment {payment.paystack_reference} confirmed")
     try:
         await tell_customer_paid(db, payment)
@@ -94,6 +111,29 @@ async def confirm_payment(db: AsyncSession, payment: Payment, paid_amount_kobo: 
         # The payment is recorded either way; a failed chat message must not undo it.
         logger.exception(f"Couldn't send the payment confirmation for {payment.paystack_reference}")
     return True
+
+
+async def take_stock(db: AsyncSession, payment: Payment) -> None:
+    """Reduce each sold product's stock by the quantity paid for (part of confirming the payment).
+    Stock never goes below 0; selling more than was left is logged so the owner can be told."""
+    for item in payment.items or []:
+        try:
+            product_id = UUID(str(item.get("product_id")))
+            quantity = int(item.get("quantity") or 0)
+        except (TypeError, ValueError):
+            continue  # an order recorded before items carried product ids
+        if quantity < 1:
+            continue
+        before = (
+            await db.execute(
+                select(Product.quantity).where(Product.id == product_id, Product.business_id == payment.business_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if before is None:
+            continue  # the product was deleted after the order
+        await db.execute(update(Product).where(Product.id == product_id).values(quantity=max(before - quantity, 0)))
+        if quantity > before:
+            logger.warning(f"Order {payment.paystack_reference} sold {quantity} of product {product_id} but only {before} were in stock")
 
 
 async def check_with_paystack(db: AsyncSession, payment: Payment) -> str | None:
