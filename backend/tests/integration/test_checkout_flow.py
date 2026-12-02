@@ -80,7 +80,7 @@ async def test_receipt_confirms_with_paystack_once_and_tells_the_customer(busine
         return {"status": True, "data": {"authorization_url": "https://paystack.example/x", "reference": reference}}
 
     async def fake_verify(reference):
-        return {"status": True, "data": {"status": "success", "amount": 1_700_000}}
+        return {"status": True, "data": {"status": "success", "amount": 1_700_000, "fees": 26_000}}
 
     async def fake_tell(db, payment):
         told.append(payment.reference)
@@ -126,7 +126,7 @@ async def test_the_worker_recheck_confirms_a_payment_whose_webhook_never_came(bu
 
     async def fake_verify(reference):
         asked.append(reference)
-        return {"status": True, "data": {"status": "success", "amount": 1_700_000}}
+        return {"status": True, "data": {"status": "success", "amount": 1_700_000, "fees": 26_000}}
 
     async def fake_tell(db, payment):
         told.append(payment.reference)
@@ -150,6 +150,9 @@ async def test_the_worker_recheck_confirms_a_payment_whose_webhook_never_came(bu
     async with async_session() as db:
         statuses = {p.reference: p.status for p in (await db.execute(select(Payment))).scalars()}
     assert statuses == {started: "success", not_started: "pending", too_old: "pending"}
+    async with async_session() as db:
+        fees = {p.reference: p.fee_kobo for p in (await db.execute(select(Payment))).scalars()}
+    assert fees == {started: 26_000, not_started: None, too_old: None}  # what Paystack said it charged
 
 
 async def test_paying_takes_the_items_out_of_stock_exactly_once(business, monkeypatch):
@@ -190,4 +193,6 @@ async def test_paying_takes_the_items_out_of_stock_exactly_once(business, monkey
     async with async_session() as db:
         assert (await db.get(Product, tote_id)).quantity == 3
         assert (await db.get(Product, scarf_id)).quantity == 0
-        assert (await db.get(Payment, order_id)).status == "success"
+        paid = await db.get(Payment, order_id)
+        assert paid.status == "success"
+        assert paid.fee_kobo == 53_501  # Paystack didn't say, so estimated: 1.5% of N29,001 + N100

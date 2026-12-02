@@ -159,6 +159,7 @@ export const homeFaqs: FaqItem[] = [
 export const pricingFaqs: FaqItem[] = [
   { q: "What counts as a conversation?", a: "Each new customer who messages your business on a channel counts once, in the month they first write. Later messages from the same customer on that channel don't count again." },
   { q: "Is the price per business?", a: "Yes. Each business you add has its own plan, inbox and agent." },
+  { q: "Does Forr take a cut of my sales?", a: "No. Forr only charges the monthly plan. Customer payments go to your bank account minus Paystack's standard fee (1.5% + ₦100, with the ₦100 waived under ₦2,500 and the fee capped at ₦2,000). The order page shows the fee and what you received." },
   { q: "Do I need a card to start?", a: "No. Every business starts on the Free plan. You only pay when you upgrade, through Paystack." },
   { q: "Are features different between plans?", a: "No. Every plan includes the AI agent, Inbox, catalogue, checkout links and Analytics. Plans differ only in how many conversations a month they include." },
 ];

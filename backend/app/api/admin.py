@@ -24,7 +24,7 @@ from app.models.product import Product
 from app.models.usage_event import UsageEvent
 from app.models.user import User
 from app.services.orders import confirm_payment, display_status
-from app.services.paystack import verify_transaction
+from app.services.paystack import fee_from, verify_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -278,5 +278,5 @@ async def recheck_payment(payment_id: UUID, admin: User = Depends(get_current_ad
     audit(db, admin, "recheck_payment", "payment", payment.id, f"Paystack said: {paystack_status}")
     await db.commit()
     if paystack_status == "success":
-        await confirm_payment(db, payment, int(data.get("amount") or 0))
+        await confirm_payment(db, payment, int(data.get("amount") or 0), fee_from(data))
     return {"status": display_status(payment), "paystack_status": paystack_status}

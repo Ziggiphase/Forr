@@ -20,6 +20,9 @@ class Payment(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     # Set when Paystack confirms the payment (webhook).
     paid_at = Column(DateTime(timezone=True), nullable=True)
+    # Paystack's fee on this order in kobo, paid by the business (Forr takes no cut). Set when paid;
+    # estimated if Paystack didn't report it. The business receives amount - fee_kobo.
+    fee_kobo = Column(Integer, nullable=True)
     # [{"product_id", "name", "quantity", "unit_price_kobo"}], priced from the catalogue. Empty for old orders.
     items = Column(JSONB, nullable=True)
     # Public code in the customer's checkout link (/pay/<reference>); empty for orders made before Forr links.
