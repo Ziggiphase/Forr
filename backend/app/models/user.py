@@ -31,7 +31,3 @@ class User(Base):
 
     businesses = relationship("Business", back_populates="owner", cascade="all, delete-orphan", lazy="selectin")
     notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
-
-    @property
-    def total_tokens_used(self) -> int:
-        return sum(b.total_tokens_used for b in self.businesses)

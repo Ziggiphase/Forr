@@ -34,7 +34,6 @@ class UserRead(UserBase):
     status: str = "active"
     is_active: bool
     is_email_verified: bool
-    total_tokens_used: int = 0
     created_at: datetime
 
     model_config = {"from_attributes": True}
