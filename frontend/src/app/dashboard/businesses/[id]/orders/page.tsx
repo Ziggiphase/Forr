@@ -5,14 +5,16 @@ import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { ShoppingBag } from "lucide-react";
 import Dialog from "@/components/app/Dialog";
+import DeliveryPanel from "@/components/app/orders/DeliveryPanel";
 import PayoutAccount from "@/components/app/orders/PayoutAccount";
 import { Badge, buttonClass, Card, EmptyState, ErrorState, LoadingCards, NotFoundState, PageHeader } from "@/components/app/ui";
 import { api } from "@/lib/api";
+import { type DeliveryInfo, deliveryLabel } from "@/lib/delivery";
 import { naira, paymentStatus } from "@/lib/format";
 import { businessPath } from "@/lib/site";
 import { useLoad } from "@/lib/useLoad";
 
-type Order = {
+type Order = DeliveryInfo & {
   id: string;
   order_reference: string;
   paystack_reference: string;
@@ -134,7 +136,7 @@ function Orders() {
           )
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[52rem] text-left text-sm">
+            <table className="w-full min-w-[60rem] text-left text-sm">
               <thead className="text-xs text-slate">
                 <tr className="border-b border-line">
                   <th className="px-4 py-3 font-medium">Date</th>
@@ -143,6 +145,7 @@ function Orders() {
                   <th className="px-4 py-3 font-medium">Items</th>
                   <th className="px-4 py-3 font-medium">Amount</th>
                   <th className="px-4 py-3 font-medium">Status</th>
+                  <th className="px-4 py-3 font-medium">Delivery</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
@@ -161,6 +164,13 @@ function Orders() {
                       <td className="px-4 py-3 font-medium text-ink">{naira(o.amount_kobo)}</td>
                       <td className="px-4 py-3">
                         <Badge tone={s.tone}>{s.label}</Badge>
+                      </td>
+                      <td className="px-4 py-3">
+                        {o.status === "success" ? (
+                          <Badge tone={deliveryLabel(o.delivery_status).tone}>{deliveryLabel(o.delivery_status).label}</Badge>
+                        ) : (
+                          <span className="text-slate">—</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -219,6 +229,18 @@ function Orders() {
               <p className="rounded-lg bg-mist px-3 py-2 text-slate">
                 Total {naira(shown.amount_kobo)}. This order is from before Forr recorded items.
               </p>
+            )}
+            {shown.status === "success" && (
+              <DeliveryPanel
+                key={shown.id}
+                businessId={id}
+                orderId={shown.id}
+                info={shown}
+                onChange={(info) => {
+                  setOpen({ ...shown, ...info });
+                  reload();
+                }}
+              />
             )}
             {shown.conversation_id && (
               <Link href={`${businessPath(id, "inbox")}?conversation=${shown.conversation_id}`} className={`${buttonClass.primary} w-full`}>

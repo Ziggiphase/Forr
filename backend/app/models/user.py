@@ -31,3 +31,4 @@ class User(Base):
 
     businesses = relationship("Business", back_populates="owner", cascade="all, delete-orphan", lazy="selectin")
     notifications = relationship("Notification", back_populates="user", cascade="all, delete-orphan")
+    riders = relationship("Rider", back_populates="owner", cascade="all, delete-orphan")

@@ -1,6 +1,9 @@
 // Shared by the customer Checkout and Receipt pages (no login, order data only).
+import type { DeliveryInfo } from "@/lib/delivery";
+import { naira } from "@/lib/format";
 
-export type PublicOrder = {
+export type PublicOrder = DeliveryInfo & {
+  order_reference: string;
   reference: string;
   business_name: string;
   items: { name?: string; quantity: number; unit_price_kobo: number }[];
@@ -11,8 +14,7 @@ export type PublicOrder = {
   chat_link: string | null;
 };
 
-export const naira = (kobo: number) =>
-  new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format(kobo / 100);
+export { naira }; // shows kobo when there are any, like the agent
 
 export const shortRef = (reference: string) => reference.slice(-8).toUpperCase();
 

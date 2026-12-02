@@ -20,6 +20,7 @@ from app.api.contact import router as contact_router
 from app.api.overview import router as overview_router
 from app.api.orders import router as orders_router
 from app.api.pay import router as pay_router
+from app.api.riders import router as riders_router
 from app.api.agent_test import router as agent_test_router
 from app.api.admin import router as admin_router
 
@@ -69,6 +70,7 @@ app.include_router(contact_router, prefix="/api/v1/contact", tags=["contact"])
 app.include_router(overview_router, prefix="/api/v1", tags=["overview"])
 app.include_router(orders_router, prefix="/api/v1", tags=["orders"])
 app.include_router(pay_router, prefix="/api/v1", tags=["checkout"])
+app.include_router(riders_router, prefix="/api/v1", tags=["riders"])
 app.include_router(agent_test_router, prefix="/api/v1", tags=["ai"])
 app.include_router(admin_router, prefix="/api/v1", tags=["admin"])
 
