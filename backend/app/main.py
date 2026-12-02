@@ -1,9 +1,10 @@
 import sys
 import asyncio
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.config import settings
+from app.core.observability import log_context, new_request_id, setup_logging, setup_sentry
 from app.services.telegram_poller import poll_telegram
 from app.worker import run_worker
 from app.api.auth import router as auth_router
@@ -26,6 +27,10 @@ from app.api.admin import router as admin_router
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+# Before the app is built, so Sentry's FastAPI integration hooks in and startup is logged.
+setup_logging()
+setup_sentry()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -54,6 +59,17 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_ids(request: Request, call_next):
+    """Give every API call an ID that appears in its log lines, its Sentry errors and the
+    X-Request-ID response header (so a user's 'something went wrong' can be found in the logs)."""
+    rid = new_request_id(request.headers.get("x-request-id"))
+    with log_context(request_id=rid):
+        response = await call_next(request)
+    response.headers["X-Request-ID"] = rid
+    return response
 
 
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["auth"])
