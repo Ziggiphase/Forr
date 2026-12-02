@@ -9,6 +9,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.observability import log_context
 from app.database import async_session
 from app.models.business import Business
 from app.models.inbound_event import InboundEvent
@@ -74,31 +75,37 @@ async def run_once() -> bool:
         event = await _claim(db)
         if event is None:
             return False
-        try:
-            reply = await inbox.process_incoming_message(
-                event.business_id, event.channel, event.customer_identifier, event.customer_name, event.content
-            )
-        except Exception as e:  # the message wasn't stored: safe to try again
-            logger.exception(f"Handling inbound event {event.id} failed")
-            event.last_error = str(e)[:1000]
-            if event.attempts >= MAX_ATTEMPTS:
-                event.status = "failed"
-            else:
-                event.status = "pending"
-                event.available_at = datetime.now(timezone.utc) + RETRY_AFTER * event.attempts
-            await db.commit()
-            return True
+        with log_context(business_id=event.business_id, conversation_id=None):
+            return await _handle(db, event)
 
-        # The message and reply are saved now, so the event is done even if sending fails;
-        # retrying would store the customer's message twice. The failure is kept for support.
-        if reply:
-            business = await db.get(Business, event.business_id)
-            try:
-                await send_text(business, event.channel, event.customer_identifier, reply)
-            except ChannelError as e:
-                event.last_error = f"Reply not delivered: {e}"
-                logger.error(f"Reply for inbound event {event.id} not delivered: {e}")
-        event.status = "done"
-        event.processed_at = datetime.now(timezone.utc)
+
+async def _handle(db: AsyncSession, event: InboundEvent) -> bool:
+    """Run the agent for one claimed event and send its reply."""
+    try:
+        reply = await inbox.process_incoming_message(
+            event.business_id, event.channel, event.customer_identifier, event.customer_name, event.content
+        )
+    except Exception as e:  # the message wasn't stored: safe to try again
+        logger.exception(f"Handling inbound event {event.id} failed")
+        event.last_error = str(e)[:1000]
+        if event.attempts >= MAX_ATTEMPTS:
+            event.status = "failed"
+        else:
+            event.status = "pending"
+            event.available_at = datetime.now(timezone.utc) + RETRY_AFTER * event.attempts
         await db.commit()
         return True
+
+    # The message and reply are saved now, so the event is done even if sending fails;
+    # retrying would store the customer's message twice. The failure is kept for support.
+    if reply:
+        business = await db.get(Business, event.business_id)
+        try:
+            await send_text(business, event.channel, event.customer_identifier, reply)
+        except ChannelError as e:
+            event.last_error = f"Reply not delivered: {e}"
+            logger.error(f"Reply for inbound event {event.id} not delivered: {e}")
+    event.status = "done"
+    event.processed_at = datetime.now(timezone.utc)
+    await db.commit()
+    return True

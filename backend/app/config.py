@@ -55,6 +55,23 @@ class Settings(BaseSettings):
     # Where contact-form messages go. Falls back to SMTP_USER.
     CONTACT_EMAIL: str | None = None
 
+    # Monitoring (roadmap 13h, docs/monitoring.md). Without SENTRY_DSN errors only go to the logs.
+    SENTRY_DSN: str | None = None
+    SENTRY_ENVIRONMENT: str = "development"
+    # Which deploy an error came from; Render sets RENDER_GIT_COMMIT on every deploy.
+    RENDER_GIT_COMMIT: str | None = None
+    LOG_LEVEL: str = "INFO"
+    # JSON log lines (for the host's log search). Defaults to on when DEBUG is off.
+    LOG_JSON_LINES: bool | None = None
+
+    @property
+    def LOG_JSON(self) -> bool:
+        return self.LOG_JSON_LINES if self.LOG_JSON_LINES is not None else not self.DEBUG
+
+    @property
+    def SENTRY_RELEASE(self) -> str | None:
+        return self.RENDER_GIT_COMMIT
+
     # Keys that are in .env files but no longer read (each business stores its own
     # encrypted Telegram/Twilio credentials) are ignored rather than rejected.
     model_config = {"env_file": ENV_FILE, "env_file_encoding": "utf-8", "extra": "ignore"}

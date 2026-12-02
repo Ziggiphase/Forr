@@ -1,4 +1,5 @@
 from app.config import settings
+from app.core.observability import report_ai_failure
 from app.core.plans import conversation_limit_for
 import json
 import httpx
@@ -251,7 +252,7 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
 
     api_key = settings.GROQ_API_KEY
     if not api_key:
-        logger.error("GROQ_API_KEY is missing!")
+        report_ai_failure("GROQ_API_KEY is missing")
         raise AgentUnavailable("GROQ_API_KEY is missing")
 
     try:
@@ -265,7 +266,7 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
             
             data = res.json()
             if res.status_code != 200:
-                logger.error(f"Groq API Error: {data}")
+                report_ai_failure(f"Groq answered {res.status_code}: {str(data)[:500]}")
                 raise AgentUnavailable(f"Groq answered {res.status_code}")
 
             usage = data.get("usage") or (data.get("x_groq") or {}).get("usage") or {}
@@ -320,5 +321,5 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
         raise
     except Exception as e:
         # Timeouts, network errors, unexpected replies: the inbox's fallback takes over (AI sheet).
-        logger.error(f"Error calling LLM: {str(e)}")
+        report_ai_failure(f"{type(e).__name__}: {e}")
         raise AgentUnavailable(str(e)) from e

@@ -435,7 +435,7 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 **13c — Money, usage and status data**
 - [x] Store prices as whole kobo (`Integer`) instead of `Float`, with a migration that converts existing products. Show naira only in the UI.
   **Status:** `products.price_kobo`; the API takes and returns whole kobo (above 0); owners type naira and the dashboard shows naira, with kobo when there are any. Migration `e5f7a9b1c3d6` rounds to the nearest kobo.
-- [ ] Replace the `total_tokens_used` counter with a `usage_events` table (business, conversation, message, model, prompt tokens, completion tokens, time). Totals are summed from it. The current read-modify-write loses updates when two messages arrive at once.
+- [x] Replace the `total_tokens_used` counter with a `usage_events` table (business, conversation, message, model, prompt tokens, completion tokens, time). Totals are summed from it. The current read-modify-write loses updates when two messages arrive at once.
   **Status:** `usage_events`, one row per AI call; each business's old total kept as one `backfill` row (migration `d4e6f8a0b2c4`). Admin totals sum the table.
 - [x] Define conversation statuses as an enum, with the allowed moves between them in one module (e.g. `ai_handling → needs_human`, `resolved_pending_feedback → ai_handling`). Every status change goes through it.
   **Status:** `services/conversation_status.py` (`change_status()`), plus a database check constraint on the allowed values; the Inbox answers 409 to a move that isn't allowed.
@@ -457,6 +457,7 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 **✅ Confirm 13d before moving on:** open a pull request that deliberately breaks a test and watch CI block it, then fix it and watch it pass.
 
 **13e — Paystack Subscriptions** *(replaces the one-off 30-day charge)*
+*Deferred 2 Dec 2026: plans (Free / Pro / Premium by monthly conversations) stay as they are for now; come back to how each plan is paid for later.*
 - [ ] Create Paystack Plans for Pro and Premium, and subscribe businesses through them so Paystack handles renewal, failed cards and cancellation.
 - [ ] Handle `subscription.create`, `charge.success`, `invoice.payment_failed` and `subscription.disable`. Record every event in a `billing_events` table keyed by its Paystack ID, so processing the same event twice does nothing.
 - [ ] Support paid-to-paid changes (Premium → Pro) as well as dropping to Free. A subscription that isn't renewed drops back to Free at the end of its period.
@@ -479,8 +480,10 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 **✅ Confirm 13g before moving on:** the test set passes at a level you're happy with and is written down as the baseline. A deliberately worse prompt makes the score drop.
 
 **13h — Monitoring and typed API**
-- [ ] Add Sentry to the backend and frontend, plus structured JSON logs that carry a request ID and conversation ID.
-- [ ] Get an alert when agent errors spike or Groq calls start failing.
+- [x] Add Sentry to the backend and frontend, plus structured JSON logs that carry a request ID and conversation ID.
+  **Status:** `app/core/observability.py` (JSON logs with request, business and conversation IDs; `X-Request-ID` header; Sentry with no message text, bodies or cookies); `@sentry/nextjs` via `instrumentation*.ts` and `error.tsx`/`global-error.tsx`. Turned on by `SENTRY_DSN` / `NEXT_PUBLIC_SENTRY_DSN`: setup in `docs/monitoring.md`.
+- [x] Get an alert when agent errors spike or Groq calls start failing.
+  **Status:** AI failures are reported tagged `component=groq`; the alert rules are made in Sentry (`docs/monitoring.md`).
 - [ ] Generate frontend types from FastAPI's `/openapi.json` (`openapi-typescript`) and use them in 12d's shared API helper, so a backend change that breaks the frontend fails at build time.
 
 **✅ Confirm Phase 13:** a deliberately thrown error shows up in Sentry within a minute. Renaming a backend field breaks the frontend build in CI. Then onboard 3–5 real vendors and collect their feedback weekly before picking up anything from the list below.
@@ -491,7 +494,7 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 
 Pick these up one at a time, in roughly this order:
 
-- [ ] **10b — Make the marketplace decision deliberately.** The subaccount/split-payment model is already built. Either keep it, and look at what holding other businesses' money means for compliance, or move to per-business keys.
+- [~] **10b — Make the marketplace decision deliberately.** *Partly decided 2 Dec 2026 (`docs/adr/0002-no-cut-of-sales.md`): keep subaccounts, Forr takes no cut, the business pays Paystack's fee. Still open: compliance of routing payments through Forr's account.* The subaccount/split-payment model is already built. Either keep it, and look at what holding other businesses' money means for compliance, or move to per-business keys.
 - [ ] **9b — Conversion and sales analytics**, once 10b's payments are confirmed paid.
 - [ ] **6a — Custom knowledge fields:** let owners add their own key–value facts, and pass all of them to the agent, not just the three fixed ones.
 - [ ] **4c — Images / OCR** product upload.

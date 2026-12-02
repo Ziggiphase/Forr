@@ -9,6 +9,7 @@ import logging
 import sys
 import time
 
+from app.core.observability import setup_logging, setup_sentry
 from app.services.orders import recheck_open_payments
 from app.services.queue import run_once
 
@@ -40,5 +41,6 @@ async def run_worker(stop: asyncio.Event | None = None) -> None:
 if __name__ == "__main__":
     if sys.platform == "win32":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    logging.basicConfig(level=logging.INFO)
+    setup_logging()
+    setup_sentry()
     asyncio.run(run_worker())

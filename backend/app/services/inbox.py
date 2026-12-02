@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.future import select
 
+from app.core.observability import set_conversation
 from app.database import async_session
 from app.models.business import Business
 from app.models.conversation import Conversation
@@ -94,6 +95,8 @@ async def process_incoming_message(
             session.add(conversation)
             await session.commit()
             await session.refresh(conversation)
+
+        set_conversation(conversation.id)  # log lines and errors from here on name the conversation
 
         if customer_name and conversation.customer_name != customer_name:
             conversation.customer_name = customer_name
