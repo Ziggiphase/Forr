@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
+from app.services.conversation_status import S
 from app.api.deps import get_owned_business
 
 router = APIRouter()
@@ -34,7 +35,7 @@ async def get_analytics(
     esc_query = select(func.count(Conversation.id)).where(
         Conversation.business_id == business_id,
         Conversation.created_at >= cutoff_date,
-        Conversation.status.in_(["needs_human", "manual"])
+        Conversation.status.in_([S.NEEDS_HUMAN, S.MANUAL])
     )
     total_esc = (await db.execute(esc_query)).scalar() or 0
     escalation_rate = total_esc / total_conv if total_conv > 0 else 0.0

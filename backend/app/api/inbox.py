@@ -10,6 +10,7 @@ from app.models.message import Message
 from app.models.business import Business
 from app.schemas.inbox import ConversationRead, MessageRead, MessageCreate, ConversationStatusUpdate
 from app.api.deps import get_owned_business, get_owned_conversation
+from app.services.conversation_status import OWNER_CHOICES, InvalidStatusChange, change_status
 from app.services import channels
 from app.services.channels import ChannelError, ChannelNotReady
 
@@ -118,9 +119,11 @@ async def update_conversation_status(
     conversation: Conversation = Depends(get_owned_conversation),
 ):
     # resolved = the owner closed it; it reopens for the agent when the customer writes again.
-    if status_update.status not in ["ai_handling", "manual", "needs_human", "resolved"]:
+    if status_update.status not in OWNER_CHOICES:
         raise HTTPException(status_code=400, detail="Invalid status")
-
-    conversation.status = status_update.status
+    try:
+        change_status(conversation, status_update.status)
+    except InvalidStatusChange as e:
+        raise HTTPException(status_code=409, detail=str(e))
     await db.commit()
     return {"status": "ok", "new_status": conversation.status}

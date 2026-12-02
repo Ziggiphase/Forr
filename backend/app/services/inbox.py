@@ -10,6 +10,7 @@ from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.notification import Notification
 from app.services.agent import generate_agent_response
+from app.services.conversation_status import S, change_status
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +87,7 @@ async def process_incoming_message(
                 channel=channel,
                 customer_identifier=customer_identifier,
                 customer_name=customer_name,
-                status="ai_handling",
+                status=S.AI_HANDLING.value,
                 last_activity_at=now,
                 is_unread=True,
             )
@@ -128,9 +129,9 @@ async def process_incoming_message(
             return text
 
         # 3. Answering the 👍/👎 prompt? Record it. Anything else is a new question.
-        if conversation.status == "resolved_pending_feedback":
+        if conversation.status == S.RESOLVED_PENDING_FEEDBACK:
             feedback = parse_feedback(content)
-            conversation.status = "ai_handling"
+            change_status(conversation, S.AI_HANDLING)
             if feedback:
                 conversation.satisfaction = feedback
                 reply = save_reply(FEEDBACK_THANKS if feedback == "up" else FEEDBACK_SORRY)
@@ -138,16 +139,16 @@ async def process_incoming_message(
                 return reply
 
         # The owner marked it resolved, and the customer has written again: it's a new question for the agent.
-        if conversation.status == "resolved":
-            conversation.status = "ai_handling"
+        if conversation.status == S.RESOLVED:
+            change_status(conversation, S.AI_HANDLING)
 
         # 4. Agent Mode switched off for the whole business: hand over to the owner.
-        if conversation.status == "ai_handling" and not business.agent_enabled:
-            conversation.status = "needs_human"
+        if conversation.status == S.AI_HANDLING and not business.agent_enabled:
+            change_status(conversation, S.NEEDS_HUMAN)
             await session.commit()
             return None
 
-        if conversation.status != "ai_handling":
+        if conversation.status != S.AI_HANDLING:
             # manual, needs_human or limit_reached: the owner answers, not the AI.
             await session.commit()
             return None
@@ -161,7 +162,7 @@ async def process_incoming_message(
             # Fallback (Site Blueprint, AI sheet): the customer is told a person will reply,
             # the chat is flagged for the owner, and the owner is notified. Never silence.
             logger.error(f"Error generating AI response for business {business_id}: {e}")
-            conversation.status = "needs_human"
+            change_status(conversation, S.NEEDS_HUMAN)
             reply = save_reply(fallback_holding(business.name))
             session.add(
                 Notification(
@@ -175,16 +176,16 @@ async def process_incoming_message(
             return reply
 
         if limit_reached:
-            conversation.status = "limit_reached"
+            change_status(conversation, S.LIMIT_REACHED)
         elif should_escalate:
             # Flag it for the owner, and tell the customer someone is coming instead of going silent.
-            conversation.status = "needs_human"
+            change_status(conversation, S.NEEDS_HUMAN)
             reply = save_reply(ESCALATION_HOLDING, total_tokens)
             await session.commit()
             return reply
 
         if is_resolved:
-            conversation.status = "resolved_pending_feedback"
+            change_status(conversation, S.RESOLVED_PENDING_FEEDBACK)
             ai_response = f"{ai_response}\n\n{FEEDBACK_PROMPT}" if ai_response else FEEDBACK_PROMPT
 
         if not ai_response:

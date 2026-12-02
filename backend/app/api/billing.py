@@ -15,6 +15,7 @@ from app.models.business import Business
 from app.models.subscription import Subscription
 from app.models.conversation import Conversation
 from app.models.payment import Payment
+from app.services.conversation_status import S
 from app.api.deps import get_current_active_user, get_owned_business
 from app.models.user import User
 from app.services.paystack import initialize_transaction
@@ -147,11 +148,12 @@ async def paystack_webhook(request: Request, db: AsyncSession = Depends(get_db))
                 business.subscription.current_period_end = now + timedelta(days=30)
                 business.limit_notified_at = None
 
-                # Resume the AI for conversations that were paused at the limit.
+                # Resume the AI for conversations that were paused at the limit
+                # (limit_reached -> ai_handling is an allowed move: services/conversation_status.py).
                 await db.execute(
                     update(Conversation)
-                    .where(Conversation.business_id == business.id, Conversation.status == "limit_reached")
-                    .values(status="ai_handling")
+                    .where(Conversation.business_id == business.id, Conversation.status == S.LIMIT_REACHED)
+                    .values(status=S.AI_HANDLING.value)
                 )
 
                 await db.commit()

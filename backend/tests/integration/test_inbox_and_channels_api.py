@@ -183,3 +183,23 @@ async def test_connecting_telegram_checks_the_token_and_points_the_webhook(busin
     assert removed == ["123:good"]
     telegram = client.get(f"{base}/channels").json()["telegram"]
     assert telegram["connected"] is False and telegram["bot_username"] is None
+
+
+async def test_the_database_refuses_unknown_conversation_statuses(business):
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+
+    async with async_session() as db:
+        conv = Conversation(business_id=business.id, channel="telegram", customer_identifier="c-status")
+        db.add(conv)
+        await db.commit()
+        conv_id = conv.id
+        with pytest.raises(IntegrityError, match="ck_conversations_status"):
+            await db.execute(text("UPDATE conversations SET status = 'archived' WHERE id = :id"), {"id": conv_id})
+        await db.rollback()
+    client = await _client(business)
+    # The owner can't pick statuses only the agent sets.
+    res = client.put(f"/api/v1/conversations/{conv_id}/status", json={"status": "resolved_pending_feedback"})
+    assert res.status_code == 400
+    assert client.put(f"/api/v1/conversations/{conv_id}/status", json={"status": "resolved"}).json()["new_status"] == "resolved"
