@@ -9,9 +9,12 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
+import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.database import async_session
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.message import Message
@@ -19,6 +22,7 @@ from app.models.payment import Payment
 from app.services.checkout import format_naira
 from app.services import channels
 from app.services.channels import ChannelError
+from app.services.paystack import verify_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +82,51 @@ async def confirm_payment(db: AsyncSession, payment: Payment, paid_amount_kobo: 
         # The payment is recorded either way; a failed chat message must not undo it.
         logger.exception(f"Couldn't send the payment confirmation for {payment.paystack_reference}")
     return True
+
+
+async def check_with_paystack(db: AsyncSession, payment: Payment) -> str | None:
+    """Ask Paystack about the order's latest payment attempt and record the answer.
+
+    Returns Paystack's status ("success", "failed", "abandoned", "ongoing", ...), or None if
+    there is nothing to ask about or Paystack couldn't be reached.
+    """
+    if payment.status != "pending" or not payment.checkout_url:
+        return None
+    try:
+        res = await verify_transaction(payment.paystack_reference)
+    except httpx.HTTPError:
+        logger.warning(f"Couldn't verify {payment.paystack_reference} with Paystack; will retry")
+        return None
+    data = res.get("data") or {}
+    paystack_status = data.get("status")
+    if paystack_status == "success":
+        await confirm_payment(db, payment, int(data.get("amount") or 0))
+    elif paystack_status in {"failed", "abandoned", "reversed"}:
+        # A new attempt is needed to try again.
+        payment.checkout_url = None
+        await db.commit()
+    return paystack_status
+
+
+async def recheck_open_payments() -> int:
+    """Safety net for missed Paystack webhooks: ask Paystack about every order a customer started
+    paying in the last day that is still pending. Run by the worker every few minutes.
+    Returns how many were confirmed."""
+    if not settings.PAYSTACK_SECRET_KEY:
+        return 0  # without a key, verify_transaction is a mock that says "success" for everything
+    since = datetime.now(timezone.utc) - LINK_LIFETIME - timedelta(hours=1)
+    confirmed = 0
+    async with async_session() as db:
+        payments = (
+            await db.execute(
+                select(Payment).where(Payment.status == "pending", Payment.checkout_url.is_not(None), Payment.created_at > since).limit(50)
+            )
+        ).scalars().all()
+        for payment in payments:
+            if await check_with_paystack(db, payment) == "success" and payment.status == "success":
+                confirmed += 1
+                logger.warning(f"Payment {payment.paystack_reference} confirmed by the re-check (its webhook never arrived)")
+    return confirmed
 
 
 async def tell_customer_paid(db: AsyncSession, payment: Payment) -> None:

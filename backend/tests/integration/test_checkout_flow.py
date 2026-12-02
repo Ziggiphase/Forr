@@ -86,7 +86,7 @@ async def test_receipt_confirms_with_paystack_once_and_tells_the_customer(busine
         told.append(payment.reference)
 
     monkeypatch.setattr(pay_api, "initialize_transaction", fake_init)
-    monkeypatch.setattr(pay_api, "verify_transaction", fake_verify)
+    monkeypatch.setattr(orders_service, "verify_transaction", fake_verify)
     monkeypatch.setattr(orders_service, "tell_customer_paid", fake_tell)
     ref = await _order(business)
     client = TestClient(app)
@@ -108,7 +108,7 @@ async def test_underpaid_or_failed_attempts_are_not_marked_paid(business, monkey
         return {"status": True, "data": {"status": "failed", "amount": 0}}
 
     monkeypatch.setattr(pay_api, "initialize_transaction", fake_init)
-    monkeypatch.setattr(pay_api, "verify_transaction", failed)
+    monkeypatch.setattr(orders_service, "verify_transaction", failed)
     ref = await _order(business)
     client = TestClient(app)
     client.post(f"/api/v1/pay/{ref}/start", json={"email": "kemi@example.com"})
@@ -118,3 +118,35 @@ async def test_underpaid_or_failed_attempts_are_not_marked_paid(business, monkey
         payment = (await db.execute(select(Payment).where(Payment.reference == ref))).scalar_one()
         assert payment.status == "pending" and payment.checkout_url is None  # ready for a new attempt
         assert await orders_service.confirm_payment(db, payment, 100) is False  # underpaid
+
+
+async def test_the_worker_recheck_confirms_a_payment_whose_webhook_never_came(business, monkeypatch):
+    """The customer paid but never got back to the receipt page, and Paystack's webhook was missed."""
+    told, asked = [], []
+
+    async def fake_verify(reference):
+        asked.append(reference)
+        return {"status": True, "data": {"status": "success", "amount": 1_700_000}}
+
+    async def fake_tell(db, payment):
+        told.append(payment.reference)
+
+    monkeypatch.setattr(orders_service, "verify_transaction", fake_verify)
+    monkeypatch.setattr(orders_service, "tell_customer_paid", fake_tell)
+    started = await _order(business)
+    not_started = await _order(business)
+    too_old = await _order(business, created_at=datetime.now(timezone.utc) - timedelta(days=3))
+    async with async_session() as db:
+        for payment in (await db.execute(select(Payment))).scalars():
+            if payment.reference in (started, too_old):
+                payment.checkout_url = "https://paystack.example/x"
+                payment.paystack_reference = f"{payment.reference}-a1"
+        await db.commit()
+
+    assert await orders_service.recheck_open_payments() == 1
+    assert asked == [f"{started}-a1"]  # never asks about orders nobody started paying, or old ones
+    assert told == [started]
+    assert await orders_service.recheck_open_payments() == 0  # already paid: not asked again
+    async with async_session() as db:
+        statuses = {p.reference: p.status for p in (await db.execute(select(Payment))).scalars()}
+    assert statuses == {started: "success", not_started: "pending", too_old: "pending"}
