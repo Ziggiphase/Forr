@@ -164,3 +164,27 @@ def test_list_routes_answer_without_a_trailing_slash():
     for path in ("/api/v1/notifications", "/api/v1/search?q=ab"):
         res = client.get(path, follow_redirects=False)
         assert res.status_code == 401, (path, res.status_code)  # reaches the route (needs login), no 307
+
+
+async def test_a_refused_whatsapp_reply_keeps_twilios_reason(monkeypatch):
+    from app.services import channels
+
+    class Refused:
+        status_code = 400
+        text = '{"code": 63007, "message": "Twilio could not find a Channel with the specified From address", "status": 400}'
+
+        def json(self):
+            return json.loads(self.text)
+
+    async def refuse(*args, **kwargs):
+        return Refused()
+
+    monkeypatch.setattr(channels, "send_whatsapp_message", refuse)
+    business = SimpleNamespace(
+        is_whatsapp_connected=True,
+        twilio_phone_number="whatsapp:+14155238886",
+        encrypted_twilio_sid=encrypt_token("AC123"),
+        encrypted_twilio_auth_token=encrypt_token(AUTH_TOKEN),
+    )
+    with pytest.raises(channels.ChannelError, match="Twilio error 63007: Twilio could not find a Channel"):
+        await channels.send_text(business, "whatsapp", "whatsapp:+234800", "Hello")
