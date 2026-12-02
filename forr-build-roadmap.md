@@ -433,10 +433,16 @@ Same phase-by-phase, confirm-before-moving-on structure — only *how* you drive
 - [ ] Keep the Twilio adapter only until every existing business has reconnected, then remove it.
 
 **13c — Money, usage and status data**
-- [ ] Store prices as whole kobo (`Integer`) instead of `Float`, with a migration that converts existing products. Show naira only in the UI.
+- [x] Store prices as whole kobo (`Integer`) instead of `Float`, with a migration that converts existing products. Show naira only in the UI.
+  **Status:** `products.price_kobo`; the API takes and returns whole kobo (above 0); owners type naira and the dashboard shows naira, with kobo when there are any. Migration `e5f7a9b1c3d6` rounds to the nearest kobo.
 - [ ] Replace the `total_tokens_used` counter with a `usage_events` table (business, conversation, message, model, prompt tokens, completion tokens, time). Totals are summed from it. The current read-modify-write loses updates when two messages arrive at once.
-- [ ] Define conversation statuses as an enum, with the allowed moves between them in one module (e.g. `ai_handling → needs_human`, `resolved_pending_feedback → ai_handling`). Every status change goes through it.
-- [ ] Add one `get_owned_business()` dependency that every business-scoped route uses, so an ownership check can't be forgotten in a new route.
+  **Status:** `usage_events`, one row per AI call; each business's old total kept as one `backfill` row (migration `d4e6f8a0b2c4`). Admin totals sum the table.
+- [x] Define conversation statuses as an enum, with the allowed moves between them in one module (e.g. `ai_handling → needs_human`, `resolved_pending_feedback → ai_handling`). Every status change goes through it.
+  **Status:** `services/conversation_status.py` (`change_status()`), plus a database check constraint on the allowed values; the Inbox answers 409 to a move that isn't allowed.
+- [x] Add one `get_owned_business()` dependency that every business-scoped route uses, so an ownership check can't be forgotten in a new route.
+  **Status:** `get_owned_business()` and `get_owned_conversation()` in `api/deps.py`; `tests/test_route_ownership.py` fails if a new scoped route skips them.
+
+**13c confirmed in tests (2 Dec 2026):** dev prices identical before and after the migration; `test_two_replies_at_the_same_moment_both_count`; the illegal `limit_reached → resolved_pending_feedback` move is refused (`tests/test_conversation_status.py`). Still to check on the live site after deploying: product prices look the same.
 
 **✅ Confirm 13c before moving on:** existing prices display unchanged after the migration. Two messages sent at the same moment both show up in token usage. An illegal status change (e.g. `limit_reached → resolved_pending_feedback`) gets rejected in a test.
 
