@@ -9,6 +9,8 @@ from app.models.user import User
 from app.models.business import Business
 from app.models.product import Product
 from app.models.conversation import Conversation
+from app.models.payment import Payment
+from app.services.orders import display_status, like_term, order_code
 
 router = APIRouter()
 
@@ -48,7 +50,7 @@ async def global_search(
     b_ids_for_children = b_ids if 'all_b_ids' not in locals() else all_b_ids
     
     if not b_ids_for_children:
-        return {"businesses": [], "products": [], "conversations": []}
+        return {"businesses": [], "products": [], "conversations": [], "orders": []}
 
     # Search Products
     p_query = select(Product, Business.name.label('b_name')).join(Business).where(
@@ -69,7 +71,28 @@ async def global_search(
     c_res = await db.execute(c_query)
     conversations = c_res.all()
 
+    # Orders, by the short reference customers quote (e.g. 7K2QX9AB) or a Paystack reference.
+    orders = []
+    if len(q.strip()) >= 4:
+        ref_term = like_term(q.strip())
+        o_query = (
+            select(Payment, Business.name.label("b_name"))
+            .join(Business, Business.id == Payment.business_id)
+            .where(
+                Payment.business_id.in_(b_ids_for_children),
+                or_(Payment.reference.ilike(ref_term, escape="\\"), Payment.paystack_reference.ilike(ref_term, escape="\\")),
+            )
+            .order_by(Payment.created_at.desc())
+            .limit(10)
+        )
+        orders = (await db.execute(o_query)).all()
+
     return {
+        "orders": [
+            {"id": str(o[0].id), "order_reference": order_code(o[0]), "business_id": str(o[0].business_id), "business_name": o[1],
+             "amount_kobo": o[0].amount, "status": display_status(o[0])}
+            for o in orders
+        ],
         "businesses": [{"id": str(b.id), "name": b.name, "type": b.business_type} for b in businesses],
         "products": [{"id": str(p[0].id), "name": p[0].name, "business_id": str(p[0].business_id), "business_name": p[1]} for p in products],
         "conversations": [{"id": str(c[0].id), "customer_identifier": c[0].customer_identifier, "customer_name": c[0].customer_name, "business_id": str(c[0].business_id), "business_name": c[1]} for c in conversations]

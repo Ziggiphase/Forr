@@ -3,14 +3,16 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { naira } from "@/lib/format";
 
 // App top-bar search (Site Blueprint, section 5: App frame). Hidden on phones.
 type Results = {
   businesses: { id: string; name: string; type?: string }[];
   products: { id: string; name: string; business_id: string; business_name: string }[];
   conversations: { id: string; business_id: string; business_name: string; customer_name?: string; customer_identifier: string }[];
+  orders: { id: string; order_reference: string; business_id: string; business_name: string; amount_kobo: number }[];
 };
-const empty: Results = { businesses: [], products: [], conversations: [] };
+const empty: Results = { businesses: [], products: [], conversations: [], orders: [] };
 
 export default function SearchBox() {
   const [query, setQuery] = useState("");
@@ -36,7 +38,7 @@ export default function SearchBox() {
     return () => clearTimeout(t);
   }, [query]);
 
-  const none = !results.businesses.length && !results.products.length && !results.conversations.length;
+  const none = !results.businesses.length && !results.products.length && !results.conversations.length && !results.orders.length;
   const item = "block truncate rounded-lg px-3 py-1.5 text-sm text-ink hover:bg-warm";
   const heading = "px-3 pt-2 text-xs font-semibold uppercase tracking-wide text-slate";
 
@@ -44,7 +46,7 @@ export default function SearchBox() {
     <div className="relative max-w-sm">
       <input
         type="search"
-        placeholder="Search businesses, products, chats"
+        placeholder="Search businesses, products, chats, orders"
         aria-label="Search"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -60,6 +62,12 @@ export default function SearchBox() {
             <p className="px-3 py-2 text-sm text-slate">No results.</p>
           ) : (
             <>
+              {results.orders.length > 0 && <p className={heading}>Orders</p>}
+              {results.orders.map((o) => (
+                <Link key={o.id} href={`/dashboard/businesses/${o.business_id}/orders?reference=${encodeURIComponent(o.order_reference)}`} className={item}>
+                  <span className="font-mono">{o.order_reference}</span> · {naira(o.amount_kobo)} <span className="text-slate">in {o.business_name}</span>
+                </Link>
+              ))}
               {results.businesses.length > 0 && <p className={heading}>Businesses</p>}
               {results.businesses.map((b) => (
                 <Link key={b.id} href={`/dashboard/businesses/${b.id}`} className={item}>{b.name}</Link>

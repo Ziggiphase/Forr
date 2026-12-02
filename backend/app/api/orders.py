@@ -5,7 +5,7 @@ Orders are stored as payments for now; the blueprint's separate Order record com
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user
@@ -14,7 +14,7 @@ from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
 from app.models.user import User
-from app.services.orders import display_status
+from app.services.orders import display_status, like_term, order_code
 
 router = APIRouter()
 
@@ -25,6 +25,7 @@ STATUSES = {"pending", "success", "failed"}
 async def list_orders(
     business_id: UUID,
     status: str | None = Query(None, description="pending, success or failed"),
+    reference: str | None = Query(None, description="All or part of an order or Paystack reference"),
     limit: int = Query(200, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
@@ -44,11 +45,15 @@ async def list_orders(
     )
     if status:
         query = query.where(Payment.status == status)
+    if reference and reference.strip():
+        term = like_term(reference.strip())
+        query = query.where(or_(Payment.reference.ilike(term, escape="\\"), Payment.paystack_reference.ilike(term, escape="\\")))
     rows = (await db.execute(query)).all()
     return [
         {
             "id": str(p.id),
-            "reference": p.paystack_reference,
+            "order_reference": order_code(p),
+            "paystack_reference": p.paystack_reference,
             "amount_kobo": p.amount,
             "currency": p.currency,
             "status": display_status(p),

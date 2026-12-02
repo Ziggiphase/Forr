@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { ShoppingBag } from "lucide-react";
 import Dialog from "@/components/app/Dialog";
 import PayoutAccount from "@/components/app/orders/PayoutAccount";
@@ -14,7 +14,8 @@ import { useLoad } from "@/lib/useLoad";
 
 type Order = {
   id: string;
-  reference: string;
+  order_reference: string;
+  paystack_reference: string;
   amount_kobo: number;
   status: string;
   customer: string | null;
@@ -38,11 +39,46 @@ const itemsSummary = (o: Order) =>
   o.items.length ? o.items.map((i) => `${i.quantity} × ${i.name ?? "Product"}`).join(", ") : "Not recorded";
 
 export default function OrdersPage() {
+  // useSearchParams needs a Suspense boundary in Next 16.
+  return (
+    <Suspense>
+      <Orders />
+    </Suspense>
+  );
+}
+
+function Orders() {
   const { id } = useParams<{ id: string }>();
+  // Set when arriving from the top-bar search: /orders?reference=7K2QX9AB
+  const linked = (useSearchParams().get("reference") ?? "").trim();
   const [filter, setFilter] = useState("");
-  const load = useCallback(() => api<Order[]>(`/businesses/${id}/orders${filter ? `?status=${filter}` : ""}`), [id, filter]);
+  const [typed, setTyped] = useState(linked);
+  const [reference, setReference] = useState(linked);
+  const load = useCallback(() => {
+    const params = new URLSearchParams();
+    if (filter) params.set("status", filter);
+    if (reference) params.set("reference", reference);
+    const qs = params.toString();
+    return api<Order[]>(`/businesses/${id}/orders${qs ? `?${qs}` : ""}`);
+  }, [id, filter, reference]);
   const [state, reload] = useLoad(load);
   const [open, setOpen] = useState<Order | null>(null);
+
+  // Wait for a pause in typing before asking the server.
+  useEffect(() => {
+    const t = setTimeout(() => setReference(typed.trim()), 300);
+    return () => clearTimeout(t);
+  }, [typed]);
+
+  // A search link that matches exactly one order shows it straight away, until it's closed.
+  const [linkClosed, setLinkClosed] = useState(false);
+  const linkedOrder =
+    !linkClosed && linked && reference === linked && state.status === "ready" && state.data.length === 1 ? state.data[0] : null;
+  const shown = open ?? linkedOrder;
+  const close = () => {
+    setOpen(null);
+    setLinkClosed(true);
+  };
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -51,7 +87,8 @@ export default function OrdersPage() {
       <PayoutAccount businessId={id} />
 
       <Card>
-        <div className="flex flex-wrap gap-1 border-b border-line p-3" role="tablist" aria-label="Filter orders">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">
+          <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter orders">
           {FILTERS.map((f) => (
             <button
               key={f.value}
@@ -64,6 +101,15 @@ export default function OrdersPage() {
               {f.label}
             </button>
           ))}
+          </div>
+          <input
+            type="search"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="Find by reference, e.g. 7K2QX9AB"
+            aria-label="Find an order by its reference"
+            className="w-full rounded-lg border-line py-1.5 text-sm placeholder:text-slate focus:border-coral focus:ring-coral sm:ml-auto sm:w-64"
+          />
         </div>
 
         {state.status === "loading" ? (
@@ -73,7 +119,9 @@ export default function OrdersPage() {
         ) : state.status === "error" ? (
           <div className="p-4">{state.notFound ? <NotFoundState what="business" /> : <ErrorState message={state.message} onRetry={reload} />}</div>
         ) : state.data.length === 0 ? (
-          filter ? (
+          reference ? (
+            <p className="px-4 py-10 text-center text-sm text-slate">No order matches &ldquo;{reference}&rdquo;.</p>
+          ) : filter ? (
             <p className="px-4 py-10 text-center text-sm text-slate">No {FILTERS.find((f) => f.value === filter)?.label.toLowerCase()} orders.</p>
           ) : (
             <div className="p-4">
@@ -86,10 +134,11 @@ export default function OrdersPage() {
           )
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[44rem] text-left text-sm">
+            <table className="w-full min-w-[52rem] text-left text-sm">
               <thead className="text-xs text-slate">
                 <tr className="border-b border-line">
                   <th className="px-4 py-3 font-medium">Date</th>
+                  <th className="px-4 py-3 font-medium">Reference</th>
                   <th className="px-4 py-3 font-medium">Customer</th>
                   <th className="px-4 py-3 font-medium">Items</th>
                   <th className="px-4 py-3 font-medium">Amount</th>
@@ -102,6 +151,7 @@ export default function OrdersPage() {
                   return (
                     <tr key={o.id} onClick={() => setOpen(o)} className="cursor-pointer hover:bg-warm/60">
                       <td className="whitespace-nowrap px-4 py-3 text-slate">{when(o.created_at)}</td>
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-ink">{o.order_reference}</td>
                       <td className="px-4 py-3">
                         <button type="button" onClick={() => setOpen(o)} className="text-left font-medium text-ink hover:underline">
                           {o.customer ?? "Customer"}
@@ -121,33 +171,37 @@ export default function OrdersPage() {
         )}
       </Card>
 
-      <Dialog open={open !== null} onClose={() => setOpen(null)} title="Order details">
-        {open && (
+      <Dialog open={shown !== null} onClose={close} title="Order details">
+        {shown && (
           <div className="space-y-5 text-sm">
             <div className="flex items-center justify-between">
-              <span className="text-slate">{when(open.created_at)}</span>
-              <Badge tone={(paymentStatus[open.status] ?? { tone: "muted" }).tone}>{(paymentStatus[open.status] ?? { label: open.status }).label}</Badge>
+              <span className="text-slate">{when(shown.created_at)}</span>
+              <Badge tone={(paymentStatus[shown.status] ?? { tone: "muted" }).tone}>{(paymentStatus[shown.status] ?? { label: shown.status }).label}</Badge>
             </div>
             <dl className="grid grid-cols-2 gap-3">
               <div>
                 <dt className="text-xs text-slate">Customer</dt>
-                <dd className="text-ink">{open.customer ?? "Customer"}</dd>
+                <dd className="text-ink">{shown.customer ?? "Customer"}</dd>
               </div>
               <div>
-                <dt className="text-xs text-slate">Paystack reference</dt>
-                <dd className="break-all font-mono text-xs text-ink">{open.reference}</dd>
+                <dt className="text-xs text-slate">Order reference</dt>
+                <dd className="font-mono font-semibold text-ink">{shown.order_reference}</dd>
               </div>
-              {open.paid_at && (
+              {shown.paid_at && (
                 <div>
                   <dt className="text-xs text-slate">Paid</dt>
-                  <dd className="text-ink">{when(open.paid_at)}</dd>
+                  <dd className="text-ink">{when(shown.paid_at)}</dd>
                 </div>
               )}
+              <div className="col-span-2">
+                <dt className="text-xs text-slate">Paystack reference (for Paystack support)</dt>
+                <dd className="break-all font-mono text-xs text-ink">{shown.paystack_reference}</dd>
+              </div>
             </dl>
-            {open.items.length > 0 ? (
+            {shown.items.length > 0 ? (
               <table className="w-full text-left">
                 <tbody className="divide-y divide-line">
-                  {open.items.map((i, n) => (
+                  {shown.items.map((i, n) => (
                     <tr key={n}>
                       <td className="py-2 text-ink">
                         {i.quantity} × {i.name ?? "Product"}
@@ -157,17 +211,17 @@ export default function OrdersPage() {
                   ))}
                   <tr>
                     <td className="py-2 font-semibold text-ink">Total</td>
-                    <td className="py-2 text-right font-semibold text-ink">{naira(open.amount_kobo)}</td>
+                    <td className="py-2 text-right font-semibold text-ink">{naira(shown.amount_kobo)}</td>
                   </tr>
                 </tbody>
               </table>
             ) : (
               <p className="rounded-lg bg-mist px-3 py-2 text-slate">
-                Total {naira(open.amount_kobo)}. This order is from before Forr recorded items.
+                Total {naira(shown.amount_kobo)}. This order is from before Forr recorded items.
               </p>
             )}
-            {open.conversation_id && (
-              <Link href={`${businessPath(id, "inbox")}?conversation=${open.conversation_id}`} className={`${buttonClass.primary} w-full`}>
+            {shown.conversation_id && (
+              <Link href={`${businessPath(id, "inbox")}?conversation=${shown.conversation_id}`} className={`${buttonClass.primary} w-full`}>
                 Open chat
               </Link>
             )}
