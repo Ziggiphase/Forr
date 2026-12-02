@@ -44,8 +44,17 @@ def test_sentry_events_are_tagged_for_alerts():
     assert event["tags"] == {"request_id": "r1", "business_id": "b1", "component": "groq"}
 
 
-def test_ai_failures_are_logged_with_the_groq_tag(caplog):
-    with caplog.at_level(logging.ERROR):
+def test_ai_failures_are_logged_with_the_groq_tag(monkeypatch):
+    # A handler on the module's own logger: other tests run Alembic, whose logging setup
+    # switches off existing loggers, so the root-level caplog can't be relied on here.
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    monkeypatch.setattr(obs.logger, "disabled", False)
+    obs.logger.addHandler(handler)
+    try:
         obs.report_ai_failure("Groq answered 503")
-    assert caplog.records[-1].component == "groq"
-    assert "Groq answered 503" in caplog.records[-1].getMessage()
+    finally:
+        obs.logger.removeHandler(handler)
+    assert records[-1].component == "groq" and records[-1].levelno == logging.ERROR
+    assert "Groq answered 503" in records[-1].getMessage()
