@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 const steps = [
-  { title: "Add your products", text: "Upload a CSV, Excel, PDF or Word file, or add products by hand." },
+  { title: "Add your products", text: "Upload a CSV or Excel file, or add products by hand." },
   { title: "Connect your chat", text: "Link WhatsApp through Twilio, or your Telegram bot." },
   { title: "Turn the agent on", text: "It answers customers and sends payment links. You step in when needed." },
 ];

@@ -77,7 +77,7 @@ export default function ProductsPage() {
         <EmptyState
           icon={<Package className="h-8 w-8" aria-hidden />}
           title="Add your first product"
-          text="Add products one by one, or upload the list you already have as CSV, Excel, PDF or Word."
+          text="Add products one by one, or upload the list you already have as a CSV or Excel file."
           action={actions}
         />
       ) : (

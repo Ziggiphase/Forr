@@ -48,7 +48,11 @@ async def parse_upload(
     
     try:
         if filename.endswith(".csv"):
-            text = contents.decode("utf-8-sig")
+            try:
+                text = contents.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                # "CSV" saved by Excel on Windows is often Windows-1252, not UTF-8.
+                text = contents.decode("cp1252", errors="replace")
             reader = csv.DictReader(io.StringIO(text))
             headers = reader.fieldnames or []
             data = [row for row in reader]
@@ -60,30 +64,8 @@ async def parse_upload(
                 headers = [str(h) if h is not None else "" for h in rows[0]]
                 for row in rows[1:]:
                     data.append({headers[i]: (row[i] if row[i] is not None else "") for i in range(len(headers))})
-        elif filename.endswith(".pdf"):
-            import pdfplumber
-            from app.services.llm_parser import parse_text_with_llm
-            with pdfplumber.open(io.BytesIO(contents)) as pdf:
-                raw_text = "\n".join([page.extract_text() for page in pdf.pages if page.extract_text()])
-            products = parse_text_with_llm(raw_text)
-            if not products:
-                raise HTTPException(status_code=400, detail="Could not extract products via LLM from PDF.")
-            headers = ["name", "price", "description", "quantity", "category"]
-            return {"headers": headers, "data": products}
-            
-        elif filename.endswith(".docx"):
-            import docx
-            from app.services.llm_parser import parse_text_with_llm
-            doc = docx.Document(io.BytesIO(contents))
-            raw_text = "\n".join([p.text for p in doc.paragraphs])
-            products = parse_text_with_llm(raw_text)
-            if not products:
-                raise HTTPException(status_code=400, detail="Could not extract products via LLM from DOCX.")
-            headers = ["name", "price", "description", "quantity", "category"]
-            return {"headers": headers, "data": products}
-            
         else:
-            raise HTTPException(status_code=400, detail="Unsupported file format. Please upload .csv, .xlsx, .pdf, or .docx")
+            raise HTTPException(status_code=400, detail="Upload a CSV file or an Excel file (.xlsx). In Excel or Google Sheets, use File > Save as / Download to get one.")
     except HTTPException:
         raise
     except Exception as e:

@@ -62,7 +62,7 @@ export const features: Record<string, FeatureContent> = {
     intro:
       "Upload your products once. When a customer is ready to buy, the agent sends a Paystack payment link for exactly what they ordered, priced from your catalogue.",
     benefits: [
-      { title: "Upload what you already have", text: "Import products from a CSV, Excel, PDF or Word file, or add them one by one." },
+      { title: "Upload what you already have", text: "Import products from a CSV or Excel file, or add them one by one." },
       { title: "Prices you control", text: "The total is worked out from your catalogue on our servers, never typed by the AI." },
       { title: "Paid in naira, by Paystack", text: "Customers pay by card, transfer or USSD on Paystack's secure page." },
       { title: "Money to your bank", text: "Add your bank account once and customer payments settle to you." },

@@ -75,7 +75,7 @@ export const helpArticles: HelpArticle[] = [
     summary: "Add products, business facts and a tone so answers are accurate.",
     intro: "The agent answers only from what you give it. The more complete your products and facts, the fewer chats it needs to hand to you.",
     steps: [
-      "Add your products in Products, by hand or by uploading a CSV, Excel, PDF or Word file. Check the preview before importing.",
+      "Add your products in Products, by hand or by uploading a CSV or Excel file (the upload screen shows the layout and has templates). Check the preview before importing.",
       "In AI Agent, fill in delivery fees, returns policy and opening hours.",
       "Describe the tone you want in your own words, for example \"friendly and short, with the odd emoji\".",
     ],
