@@ -17,8 +17,8 @@ from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
-from app.services.orders import chat_link, confirm_payment, display_status
-from app.services.paystack import initialize_transaction, verify_transaction
+from app.services.orders import chat_link, check_with_paystack, display_status
+from app.services.paystack import initialize_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -104,20 +104,8 @@ async def payment_status(reference: str, db: AsyncSession = Depends(get_db)):
     """For the receipt page: ask Paystack about the latest attempt, so 'paid' is never shown
     just because Paystack redirected the customer back."""
     payment = await _order(db, reference)
-    failed = False
-    if payment.status == "pending" and payment.checkout_url:
-        try:
-            res = await verify_transaction(payment.paystack_reference)
-            data = res.get("data") or {}
-            if data.get("status") == "success":
-                await confirm_payment(db, payment, int(data.get("amount") or 0))
-            elif data.get("status") in {"failed", "abandoned", "reversed"}:
-                failed = True
-                # A new attempt is needed to try again.
-                payment.checkout_url = None
-                await db.commit()
-        except httpx.HTTPError:
-            logger.warning(f"Couldn't verify {payment.paystack_reference} with Paystack; will retry")
+    paystack_status = await check_with_paystack(db, payment)
+    failed = paystack_status in {"failed", "abandoned", "reversed"}
     summary = await _summary(db, payment, include_chat_link=True)
     if failed and summary["status"] == "pending":
         summary["status"] = "failed"
