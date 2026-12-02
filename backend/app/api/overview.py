@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.conversation_status import S
 from app.api.deps import get_owned_business
 from app.database import get_db
 from app.models.business import Business
@@ -15,7 +16,7 @@ from app.models.payment import Payment
 
 router = APIRouter()
 
-ESCALATED = ("needs_human", "manual")
+ESCALATED = (S.NEEDS_HUMAN, S.MANUAL)
 RECENT = 5
 
 
@@ -45,7 +46,7 @@ async def business_overview(
     conversations = await count(in_period)
     escalated = await count(in_period, Conversation.status.in_(ESCALATED))
     unread = await count(Conversation.is_unread.is_(True))
-    needs_you = await count(Conversation.status == "needs_human")
+    needs_you = await count(Conversation.status == S.NEEDS_HUMAN)
 
     paid = (
         await db.execute(
