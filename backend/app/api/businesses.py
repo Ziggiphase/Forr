@@ -251,7 +251,6 @@ async def create_business_subaccount(
         business_name=business.name,
         settlement_bank=payload.bank_code,
         account_number=payload.account_number,
-        percentage_charge=2.0
     )
     
     if not sub_res.get("status"):

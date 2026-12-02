@@ -24,7 +24,7 @@ from app.models.product import Product
 from app.services.checkout import format_naira
 from app.services import channels
 from app.services.channels import ChannelError
-from app.services.paystack import verify_transaction
+from app.services.paystack import estimate_fee, fee_from, verify_transaction
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +76,10 @@ def create_order(business_id, conversation_id, customer_identifier, amount_kobo:
     )
 
 
-async def confirm_payment(db: AsyncSession, payment: Payment, paid_amount_kobo: int) -> bool:
+async def confirm_payment(db: AsyncSession, payment: Payment, paid_amount_kobo: int, fee_kobo: int | None = None) -> bool:
     """Mark the order paid if Paystack says enough was paid. Safe to call more than once.
 
+    fee_kobo is Paystack's fee as it reported it; the business pays it out of the order.
     Returns True only the first time, when the customer is also told in the chat.
     """
     if payment.status == "success":
@@ -93,7 +94,7 @@ async def confirm_payment(db: AsyncSession, payment: Payment, paid_amount_kobo: 
         await db.execute(
             update(Payment)
             .where(Payment.id == payment.id, Payment.status != "success")
-            .values(status="success", paid_at=paid_at)
+            .values(status="success", paid_at=paid_at, fee_kobo=fee_kobo if fee_kobo is not None else estimate_fee(payment.amount))
             .returning(Payment.id)
         )
     ).scalar_one_or_none()
@@ -152,7 +153,7 @@ async def check_with_paystack(db: AsyncSession, payment: Payment) -> str | None:
     data = res.get("data") or {}
     paystack_status = data.get("status")
     if paystack_status == "success":
-        await confirm_payment(db, payment, int(data.get("amount") or 0))
+        await confirm_payment(db, payment, int(data.get("amount") or 0), fee_from(data))
     elif paystack_status in {"failed", "abandoned", "reversed"}:
         # A new attempt is needed to try again.
         payment.checkout_url = None

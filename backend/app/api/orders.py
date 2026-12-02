@@ -61,6 +61,8 @@ async def list_orders(
             "items": p.items or [],
             "created_at": p.created_at.isoformat() if p.created_at else None,
             "paid_at": p.paid_at.isoformat() if p.paid_at else None,
+            "fee_kobo": p.fee_kobo,
+            "payout_kobo": p.amount - p.fee_kobo if p.fee_kobo is not None else None,
             **delivery_summary(p),
         }
         for p, customer_name in rows

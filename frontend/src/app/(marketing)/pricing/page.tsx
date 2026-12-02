@@ -23,7 +23,7 @@ export default function PricingPage() {
         <div className="mt-14">
           <PlanCards />
         </div>
-        <p className="mt-6 text-center text-sm text-slate">Prices are per business, per month. Payments are handled by Paystack.</p>
+        <p className="mt-6 text-center text-sm text-slate">Prices are per business, per month. Forr takes no cut of your sales; Paystack&apos;s standard fee applies to each customer payment.</p>
       </Section>
       <Section>
         <div className="grid gap-10 lg:grid-cols-3">

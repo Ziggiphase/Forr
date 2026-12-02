@@ -40,8 +40,11 @@ async def initialize_transaction(email: str, amount: int, metadata: dict, subacc
         # Where Paystack sends the payer back to after paying (or cancelling).
         data["callback_url"] = callback_url
     if subaccount:
+        # The whole payment goes to the business; Forr takes no cut of sales (it earns from
+        # subscriptions). The business pays Paystack's fee, like a POS charge (docs/adr/0002).
         data["subaccount"] = subaccount
-        data["transaction_charge"] = int(amount * 0.02) # Forr takes 2% cut
+        data["transaction_charge"] = 0
+        data["bearer"] = "subaccount"
     
     async with httpx.AsyncClient(timeout=10.0) as client:
         response = await client.post(url, headers=headers, json=data)
@@ -90,7 +93,7 @@ async def resolve_account_number(account_number: str, bank_code: str) -> dict:
         response.raise_for_status()
         return response.json()
 
-async def create_subaccount(business_name: str, settlement_bank: str, account_number: str, percentage_charge: float = 2.0) -> dict:
+async def create_subaccount(business_name: str, settlement_bank: str, account_number: str, percentage_charge: float = 0) -> dict:
     if not PAYSTACK_SECRET_KEY:
         return {"status": True, "data": {"subaccount_code": "SUB_mock123"}}
         
@@ -110,3 +113,28 @@ async def create_subaccount(business_name: str, settlement_bank: str, account_nu
         response.raise_for_status()
         return response.json()
 
+
+
+async def clear_subaccount_charge(subaccount_code: str) -> dict:
+    """Set a business's Forr share to 0% (subaccounts made before Forr stopped taking a cut had 2%)."""
+    url = f"https://api.paystack.co/subaccount/{subaccount_code}"
+    headers = {"Authorization": f"Bearer {PAYSTACK_SECRET_KEY}", "Content-Type": "application/json"}
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.put(url, headers=headers, json={"percentage_charge": 0})
+        response.raise_for_status()
+        return response.json()
+
+
+# Paystack's fee on a local Nigerian card, bank or transfer payment: 1.5% + N100, the N100 waived
+# under N2,500, capped at N2,000. Only an estimate for when Paystack didn't say what it charged.
+def estimate_fee(amount_kobo: int) -> int:
+    fee = amount_kobo * 15 // 1000 + (10_000 if amount_kobo >= 250_000 else 0)
+    return min(fee, 200_000)
+
+
+def fee_from(data: dict) -> int | None:
+    """The fee Paystack reports on a transaction (kobo), or None if it didn't say."""
+    try:
+        return int(data["fees"]) if data.get("fees") is not None else None
+    except (TypeError, ValueError):
+        return None

@@ -25,6 +25,9 @@ type Order = DeliveryInfo & {
   items: { product_id?: string; name?: string; quantity: number; unit_price_kobo: number }[];
   created_at: string | null;
   paid_at: string | null;
+  // Paystack's fee, paid by the business; empty for orders paid before Forr recorded it.
+  fee_kobo: number | null;
+  payout_kobo: number | null;
 };
 
 const FILTERS = [
@@ -229,6 +232,18 @@ function Orders() {
               <p className="rounded-lg bg-mist px-3 py-2 text-slate">
                 Total {naira(shown.amount_kobo)}. This order is from before Forr recorded items.
               </p>
+            )}
+            {shown.status === "success" && shown.fee_kobo !== null && shown.payout_kobo !== null && (
+              <dl className="space-y-1 rounded-lg bg-mist px-3 py-2">
+                <div className="flex justify-between">
+                  <dt className="text-slate">Paystack fee</dt>
+                  <dd className="text-slate">−{naira(shown.fee_kobo)}</dd>
+                </div>
+                <div className="flex justify-between font-semibold text-ink">
+                  <dt>Paid to your bank</dt>
+                  <dd>{naira(shown.payout_kobo)}</dd>
+                </div>
+              </dl>
             )}
             {shown.status === "success" && (
               <DeliveryPanel

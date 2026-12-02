@@ -18,7 +18,7 @@ from app.models.payment import Payment
 from app.services.conversation_status import S
 from app.api.deps import get_current_active_user, get_owned_business
 from app.models.user import User
-from app.services.paystack import initialize_transaction
+from app.services.paystack import fee_from, initialize_transaction
 from app.core.webhook_security import verify_paystack_signature
 from app.core.plans import PLANS
 from app.services.orders import confirm_payment
@@ -175,4 +175,4 @@ async def _record_customer_payment(db: AsyncSession, data: dict) -> None:
         logger.warning(f"Paystack charge.success for unknown reference {reference}")
         return
     # Shared with the receipt page's check: whichever arrives first confirms it, once.
-    await confirm_payment(db, payment, int(data.get("amount") or 0))
+    await confirm_payment(db, payment, int(data.get("amount") or 0), fee_from(data))

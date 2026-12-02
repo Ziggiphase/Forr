@@ -33,6 +33,7 @@ export default function PayoutAccount({ businessId }: { businessId: string }) {
               {p.connected ? "Enter the new account." : "Add your bank account. Until you do, the agent can't send checkout links."}
             </p>
           )}
+          <p className="mt-1 text-xs text-slate">Forr takes nothing from your sales. Paystack&apos;s fee (1.5% + ₦100, capped at ₦2,000) comes out of each payment.</p>
         </div>
         {p.connected && !editing && (
           <button type="button" onClick={() => setEditing(true)} className={buttonClass.secondary}>
