@@ -36,9 +36,9 @@ services:
         sync: false
       - key: PAYSTACK_PUBLIC_KEY
         sync: false
-      - key: SMTP_USER
+      - key: BREVO_API_KEY # email goes out over HTTPS: Render's free plan blocks SMTP
         sync: false
-      - key: SMTP_PASS
+      - key: EMAIL_FROM # the sender you verified in Brevo
         sync: false
       - key: CONTACT_EMAIL
         sync: false
