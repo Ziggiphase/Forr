@@ -161,5 +161,21 @@ async def send_text(business: Business, channel: str, to: str, text: str) -> Non
     except httpx.HTTPError as e:
         raise ChannelError(f"Couldn't reach {name}. The message was not sent.") from e
     if res.status_code not in (200, 201):
-        logger.error(f"{name} refused a message: {res.status_code} {res.text[:200]}")
-        raise ChannelError(f"{name} didn't accept the message, so it was not sent.")
+        reason = refusal_reason(res)
+        logger.error(f"{name} refused a message: {res.status_code} {res.text[:300]}")
+        raise ChannelError(f"{name} didn't accept the message, so it was not sent ({reason}).")
+
+
+def refusal_reason(res: httpx.Response) -> str:
+    """The channel's own error, e.g. 'Twilio error 63007: ...', so the cause is visible without the server logs."""
+    try:
+        data = res.json()
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        return f"HTTP {res.status_code}"
+    if "code" in data and "message" in data:  # Twilio
+        return f"Twilio error {data['code']}: {str(data['message'])[:200]}"
+    if "description" in data:  # Telegram
+        return f"Telegram: {str(data['description'])[:200]}"
+    return f"HTTP {res.status_code}"

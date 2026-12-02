@@ -74,6 +74,7 @@ def whatsapp_business(monkeypatch):
         name="Test Shop",
         is_whatsapp_connected=True,
         encrypted_twilio_auth_token=encrypt_token(AUTH_TOKEN),
+        twilio_phone_number=None,
     )
 
     async def fake_db():
@@ -164,3 +165,38 @@ def test_list_routes_answer_without_a_trailing_slash():
     for path in ("/api/v1/notifications", "/api/v1/search?q=ab"):
         res = client.get(path, follow_redirects=False)
         assert res.status_code == 401, (path, res.status_code)  # reaches the route (needs login), no 307
+
+
+async def test_a_refused_whatsapp_reply_keeps_twilios_reason(monkeypatch):
+    from app.services import channels
+
+    class Refused:
+        status_code = 400
+        text = '{"code": 63007, "message": "Twilio could not find a Channel with the specified From address", "status": 400}'
+
+        def json(self):
+            return json.loads(self.text)
+
+    async def refuse(*args, **kwargs):
+        return Refused()
+
+    monkeypatch.setattr(channels, "send_whatsapp_message", refuse)
+    business = SimpleNamespace(
+        is_whatsapp_connected=True,
+        twilio_phone_number="whatsapp:+14155238886",
+        encrypted_twilio_sid=encrypt_token("AC123"),
+        encrypted_twilio_auth_token=encrypt_token(AUTH_TOKEN),
+    )
+    with pytest.raises(channels.ChannelError, match="Twilio error 63007: Twilio could not find a Channel"):
+        await channels.send_text(business, "whatsapp", "whatsapp:+234800", "Hello")
+
+
+def test_replies_come_from_the_number_the_customer_wrote_to(whatsapp_business, monkeypatch):
+    """A mistyped number in Channels made Twilio refuse every reply (error 63007)."""
+    monkeypatch.setattr(settings, "PUBLIC_BASE_URL", "https://forr-test.example")
+    whatsapp_business.twilio_phone_number = "whatsapp:+2348000000000"  # typed in wrong
+    params = {"From": "whatsapp:+234800", "To": "whatsapp:+14155238886", "Body": "hi", "MessageSid": "SM9"}
+    signature = compute_twilio_signature(f"https://forr-test.example{WEBHOOK_PATH}", params, AUTH_TOKEN)
+    res = client.post(WEBHOOK_PATH, data=params, headers={"x-twilio-signature": signature})
+    assert res.status_code == 200
+    assert whatsapp_business.twilio_phone_number == "whatsapp:+14155238886"
