@@ -37,16 +37,37 @@ JSON and carry IDs, so you can find everything about one request or one conversa
 
 ## Alerts
 
-In Sentry → Alerts → Create Alert, make these for forr-backend. Send them to your email, or install
-the Sentry mobile app for push notifications.
+Sentry's screens: **Monitors → Alerts → Create Alert**. Each alert is built as
+**When** (what starts it), **If** (filters), **Then** (who gets told). Make these two:
 
-| Alert | Type | When | Why |
-|---|---|---|---|
-| **Groq is failing** | Number of errors | `component:groq`, more than **5** in **10 minutes** | Customers are getting the "a person will reply" fallback instead of the AI |
-| **Error spike** | Number of errors | all errors, more than **20** in **1 hour** | Something broke after a deploy |
-| **New problem** | Issues | a new issue is created | First sight of any new bug |
+### 1. "Forr: new or growing problem" (any new bug, either project)
 
-Make the "New problem" alert for forr-frontend too.
+1. **Source:** *Alert on all issues in selected projects*. Pick **forr-backend** and **forr-frontend**.
+2. **Environment:** `production`.
+3. **When:** add all three of these:
+   - *A new issue is created*
+   - *An issue escalates*
+   - *A resolved issue regresses*
+4. **If:** leave empty.
+5. **Then:** *Notify on preferred channel* → **Member** → yourself.
+6. **Throttling:** 30 minutes. **Name:** "Forr: new or growing problem". Click **Create Alert**.
+
+### 2. "Forr: Groq is failing" (customers getting the fallback instead of the AI)
+
+Every AI failure lands in one Sentry issue called "AI call failed: %s", tagged `component=groq`.
+
+1. **Source:** *Alert on all issues in selected projects*. Pick **forr-backend**.
+2. **Environment:** `production`.
+3. **When:** *An event or issue activity is captured*.
+4. **If** (qualifier **all**):
+   - *Tagged event*: `component` **equals** `groq`
+   - *Number of events*: **more than** `5` in **15 minutes**
+5. **Then:** *Notify on preferred channel* → **Member** → yourself.
+6. **Throttling:** 60 minutes. **Name:** "Forr: Groq is failing". Click **Create Alert**.
+
+Use **Send Test Notification** on the Then block to check that the email arrives. For push
+notifications on your phone, install the Sentry app and sign in. Your notification settings
+decide email, app or both.
 
 ## Not yet
 

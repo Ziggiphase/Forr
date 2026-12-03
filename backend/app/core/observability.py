@@ -133,4 +133,6 @@ def setup_sentry() -> bool:
 
 def report_ai_failure(reason: str) -> None:
     """Log (and so send to Sentry) one failed AI call, tagged for the 'Groq is failing' alert."""
-    logger.error(f"AI call failed: {reason}", extra={"component": "groq"})
+    # A fixed message template, so Sentry groups every AI failure into one issue whose event
+    # count the "Groq is failing" alert can watch (docs/monitoring.md).
+    logger.error("AI call failed: %s", reason, extra={"component": "groq"})
