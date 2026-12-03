@@ -24,6 +24,7 @@ from app.api.pay import router as pay_router
 from app.api.riders import router as riders_router
 from app.api.agent_test import router as agent_test_router
 from app.api.admin import router as admin_router
+from app.api.media import router as media_router
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
@@ -89,6 +90,7 @@ app.include_router(pay_router, prefix="/api/v1", tags=["checkout"])
 app.include_router(riders_router, prefix="/api/v1", tags=["riders"])
 app.include_router(agent_test_router, prefix="/api/v1", tags=["ai"])
 app.include_router(admin_router, prefix="/api/v1", tags=["admin"])
+app.include_router(media_router, prefix="/api/v1", tags=["media"])
 
 
 @app.get("/health")

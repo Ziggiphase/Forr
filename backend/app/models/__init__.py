@@ -13,9 +13,10 @@ from app.models.ai_event import AiEvent
 from app.models.inbound_event import InboundEvent
 from app.models.usage_event import UsageEvent
 from app.models.rider import Rider
+from app.models.media import Media
 
 # Importing this package registers every table with SQLAlchemy (and Alembic).
 __all__ = [
     "Base", "User", "Business", "Product", "Conversation", "Message",
-    "Subscription", "Payment", "Notification", "AuditLog", "AiEvent", "InboundEvent", "UsageEvent", "Rider",
+    "Subscription", "Payment", "Notification", "AuditLog", "AiEvent", "InboundEvent", "UsageEvent", "Rider", "Media",
 ]

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Bot, CheckCheck, Hand, Inbox, MessageCircle, RotateCcw, Send, SendHorizontal, UserRound } from "lucide-react";
+import MessageBody, { previewText } from "@/components/app/inbox/MessageBody";
 import { Badge, buttonClass, EmptyState, ErrorState, NotFoundState, Skeleton } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
 import { channelLabel, conversationStatus, timeAgo } from "@/lib/format";
@@ -118,7 +119,7 @@ function InboxView() {
                   </span>
                   <span className="mt-0.5 block truncate text-xs text-slate">
                     {c.last_sender === "ai" ? "Agent: " : c.last_sender === "human" ? "You: " : ""}
-                    {c.last_message ?? "No messages"}
+                    {c.last_message ? previewText(c.last_message) : "No messages"}
                   </span>
                   <span className="mt-1 flex items-center gap-2 text-xs text-slate">
                     {c.channel === "whatsapp" ? <MessageCircle className="h-3.5 w-3.5" aria-hidden /> : <Send className="h-3.5 w-3.5" aria-hidden />}
@@ -296,7 +297,7 @@ function Thread({
                       {m.sender_type === "customer" ? customerName(c) : m.sender_type === "ai" ? "AI agent" : "You"} ·{" "}
                       {new Date(m.created_at).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })}
                     </p>
-                    <p className="whitespace-pre-wrap">{m.content}</p>
+                    <MessageBody businessId={businessId} content={m.content} />
                   </div>
                 </li>
               ))}

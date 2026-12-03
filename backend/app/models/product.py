@@ -17,6 +17,8 @@ class Product(Base):
     quantity = Column(Integer, nullable=False, default=0)
     category = Column(String, nullable=False)
     status = Column(String, nullable=False, default="draft")  # draft or active
+    # The product's photo, which the agent sends when a customer asks to see it.
+    photo_id = Column(UUID(as_uuid=True), ForeignKey("media.id", ondelete="SET NULL"), nullable=True)
     
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)

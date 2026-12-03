@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { ImagePlus } from "lucide-react";
 import { buttonClass, inputClass } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import { CATEGORIES, draftProblems, draftToPayload, koboToNairaInput, type Product, type ProductDraft } from "@/lib/catalogue";
+import { CATEGORIES, draftProblems, draftToPayload, koboToNairaInput, photoUrl, type Product, type ProductDraft } from "@/lib/catalogue";
+
+const MAX_PHOTO_MB = 10;
 
 /** Add or edit one product (the side panel on the Products page). */
 export default function ProductForm({
@@ -23,11 +26,30 @@ export default function ProductForm({
     description: product?.description ?? "",
   });
   const [active, setActive] = useState(product ? product.status === "active" : true);
+  // Once a new product is created it is edited from then on, so a failed photo upload can be retried without a duplicate.
+  const [saved, setSaved] = useState<Product | null>(product);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const preview = useMemo(() => (photo ? URL.createObjectURL(photo) : null), [photo]);
+  useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
+  const shownPhoto = preview ?? (saved?.photo_id && !removePhoto ? photoUrl(saved.photo_id) : null);
+
   const set = (key: keyof ProductDraft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setDraft({ ...draft, [key]: e.target.value });
+
+  function pick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return setError("Choose a photo (JPG, PNG or WebP).");
+    if (file.size > MAX_PHOTO_MB * 1024 * 1024) return setError(`That photo is over ${MAX_PHOTO_MB} MB. Choose a smaller one.`);
+    setError("");
+    setPhoto(file);
+    setRemovePhoto(false);
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -37,10 +59,19 @@ export default function ProductForm({
     setError("");
     try {
       const body = draftToPayload(draft, active ? "active" : "draft");
-      const saved = product
-        ? await api<Product>(`/businesses/${businessId}/products/${product.id}`, { method: "PUT", json: body })
+      let result = saved
+        ? await api<Product>(`/businesses/${businessId}/products/${saved.id}`, { method: "PUT", json: body })
         : await api<Product>(`/businesses/${businessId}/products`, { method: "POST", json: body });
-      onSaved(saved);
+      setSaved(result);
+      const photoPath = `/businesses/${businessId}/products/${result.id}/photo`;
+      if (photo) {
+        const form = new FormData();
+        form.append("file", photo);
+        result = await api<Product>(photoPath, { method: "PUT", body: form });
+      } else if (removePhoto && result.photo_id) {
+        result = await api<Product>(photoPath, { method: "DELETE" });
+      }
+      onSaved(result);
     } catch (err) {
       setError(errorText(err));
       setBusy(false);
@@ -51,6 +82,40 @@ export default function ProductForm({
 
   return (
     <form onSubmit={save} noValidate className="space-y-4">
+      <div>
+        <p className="text-sm font-medium text-ink">
+          Photo <span className="font-normal text-slate">(optional)</span>
+        </p>
+        <div className="mt-1 flex items-center gap-4">
+          {shownPhoto ? (
+            // eslint-disable-next-line @next/next/no-img-element -- served by the backend, already resized
+            <img src={shownPhoto} alt="" className="h-20 w-20 rounded-lg border border-line object-cover" />
+          ) : (
+            <span className="flex h-20 w-20 items-center justify-center rounded-lg border border-dashed border-line text-slate">
+              <ImagePlus className="h-6 w-6" aria-hidden />
+            </span>
+          )}
+          <div className="flex flex-col items-start gap-1">
+            <label className={`${buttonClass.secondary} cursor-pointer`}>
+              {shownPhoto ? "Change photo" : "Add photo"}
+              <input type="file" accept="image/*" onChange={pick} className="sr-only" />
+            </label>
+            {shownPhoto && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPhoto(null);
+                  setRemovePhoto(true);
+                }}
+                className="text-xs font-medium text-slate hover:text-error"
+              >
+                Remove photo
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="mt-1 text-xs text-slate">The agent sends this when a customer asks to see the product.</p>
+      </div>
       <label className="block text-sm font-medium text-ink">
         Name
         <input value={draft.name} onChange={set("name")} className={inputClass} autoFocus />

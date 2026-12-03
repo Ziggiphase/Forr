@@ -27,7 +27,8 @@ class IncomingMessage:
     external_id: str  # unique per delivery, for duplicate protection
     customer_identifier: str
     customer_name: str | None
-    content: str
+    content: str  # the text, or a photo's caption ("" if none)
+    photo_ref: str | None = None  # a photo the customer sent: Telegram file_id or Twilio media URL
 
 
 class ChannelError(Exception):
@@ -41,15 +42,18 @@ class ChannelNotReady(ChannelError):
 # ---- Telegram ------------------------------------------------------------------------------
 
 def parse_telegram_update(update: dict) -> IncomingMessage | None:
-    """A Telegram update -> IncomingMessage. Returns None for updates that aren't text messages."""
+    """A Telegram update -> IncomingMessage. Returns None for updates that aren't a text or a photo."""
     msg = update.get("message") or {}
-    text = msg.get("text")
     chat_id = (msg.get("chat") or {}).get("id")
-    if not text or chat_id is None or "update_id" not in update:
+    sizes = msg.get("photo") or []
+    # Telegram sends each photo in several sizes, smallest first; the largest is last.
+    photo_ref = sizes[-1].get("file_id") if sizes and isinstance(sizes[-1], dict) else None
+    text = msg.get("text") or (msg.get("caption") or "" if photo_ref else None)
+    if text is None or (not text and not photo_ref) or chat_id is None or "update_id" not in update:
         return None
     sender = msg.get("from") or {}
     name = " ".join(p for p in (sender.get("first_name"), sender.get("last_name")) if p) or None
-    return IncomingMessage("telegram", str(update["update_id"]), str(chat_id), name, text)
+    return IncomingMessage("telegram", str(update["update_id"]), str(chat_id), name, text, photo_ref)
 
 
 def telegram_secret(business_id) -> str:
@@ -114,11 +118,14 @@ async def send_telegram_message(token: str, chat_id: str, text: str) -> httpx.Re
 def parse_twilio_form(form: dict) -> IncomingMessage | None:
     body = form.get("Body") or ""
     sender = form.get("From")
-    if not body or not sender:
+    photo_ref = None
+    if str(form.get("MediaContentType0") or "").startswith("image/"):
+        photo_ref = form.get("MediaUrl0") or None
+    if (not body and not photo_ref) or not sender:
         return None
     # MessageSid is unique per message; fall back to sender + text only for malformed requests.
-    external_id = form.get("MessageSid") or f"{sender}:{hashlib.sha1(body.encode()).hexdigest()}"
-    return IncomingMessage("whatsapp", external_id, sender, form.get("ProfileName") or None, body)
+    external_id = form.get("MessageSid") or f"{sender}:{hashlib.sha1((body + (photo_ref or '')).encode()).hexdigest()}"
+    return IncomingMessage("whatsapp", external_id, sender, form.get("ProfileName") or None, body, photo_ref)
 
 
 async def send_whatsapp_message(sid: str, auth_token: str, from_number: str, to_number: str, text: str) -> httpx.Response:
@@ -164,6 +171,76 @@ async def send_text(business: Business, channel: str, to: str, text: str) -> Non
         reason = refusal_reason(res)
         logger.error(f"{name} refused a message: {res.status_code} {res.text[:300]}")
         raise ChannelError(f"{name} didn't accept the message, so it was not sent ({reason}).")
+
+
+def media_url(media_id) -> str | None:
+    """Where a channel can fetch a product photo from (WhatsApp sends photos by URL)."""
+    base = (settings.PUBLIC_BASE_URL or "").rstrip("/")
+    return f"{base}/api/v1/media/{media_id}" if base else None
+
+
+async def send_photo(business: Business, channel: str, to: str, photo: bytes, media_id, caption: str = "") -> None:
+    """Send one photo, with an optional caption. Raises ChannelError like send_text."""
+    name = CHANNEL_NAMES.get(channel, channel)
+    try:
+        if channel == "telegram":
+            if not business.is_telegram_connected:
+                raise ChannelNotReady("Telegram isn't connected for this business. Connect it in Channels.")
+            token = decrypt_token(business.encrypted_telegram_token)
+            # Uploaded directly, so it works without a public address too (local development).
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                res = await client.post(
+                    f"{TELEGRAM_API}/bot{token}/sendPhoto",
+                    data={"chat_id": to, "caption": caption[:1024]},
+                    files={"photo": ("photo.jpg", photo, "image/jpeg")},
+                )
+        elif channel == "whatsapp":
+            if not business.is_whatsapp_connected or not business.twilio_phone_number:
+                raise ChannelNotReady("WhatsApp isn't connected for this business. Connect it in Channels.")
+            url = media_url(media_id)
+            if not url:
+                raise ChannelNotReady("WhatsApp photos need the backend's public address (PUBLIC_BASE_URL).")
+            sid = decrypt_token(business.encrypted_twilio_sid)
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                res = await client.post(
+                    f"https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json",
+                    data={"From": business.twilio_phone_number, "To": to, "Body": caption, "MediaUrl": url},
+                    auth=(sid, decrypt_token(business.encrypted_twilio_auth_token)),
+                )
+        else:
+            raise ChannelNotReady("Unsupported channel")
+    except httpx.HTTPError as e:
+        raise ChannelError(f"Couldn't reach {name}. The photo was not sent.") from e
+    if res.status_code not in (200, 201):
+        reason = refusal_reason(res)
+        logger.error(f"{name} refused a photo: {res.status_code} {res.text[:300]}")
+        raise ChannelError(f"{name} didn't accept the photo ({reason}).")
+
+
+async def fetch_photo(business: Business, channel: str, photo_ref: str) -> bytes:
+    """Download a photo a customer sent. Raises ChannelError if it can't be fetched."""
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            if channel == "telegram":
+                token = decrypt_token(business.encrypted_telegram_token)
+                info = await client.get(f"{TELEGRAM_API}/bot{token}/getFile", params={"file_id": photo_ref})
+                path = (info.json().get("result") or {}).get("file_path") if info.status_code == 200 else None
+                if not path:
+                    raise ChannelError("Telegram didn't give the photo's location")
+                res = await client.get(f"{TELEGRAM_API}/file/bot{token}/{path}")
+            elif channel == "whatsapp":
+                # Only Twilio's own media addresses, fetched with the business's Twilio login.
+                if not photo_ref.startswith("https://api.twilio.com/"):
+                    raise ChannelError("Unexpected media address")
+                sid = decrypt_token(business.encrypted_twilio_sid)
+                res = await client.get(photo_ref, auth=(sid, decrypt_token(business.encrypted_twilio_auth_token)))
+            else:
+                raise ChannelError("Unsupported channel")
+    except httpx.HTTPError as e:
+        raise ChannelError(f"Couldn't download the photo: {e}") from e
+    if res.status_code != 200:
+        raise ChannelError(f"Couldn't download the photo (HTTP {res.status_code})")
+    return res.content
 
 
 def refusal_reason(res: httpx.Response) -> str:

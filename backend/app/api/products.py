@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import delete
 from sqlalchemy.future import select
 from typing import List
 from uuid import UUID
@@ -10,7 +11,9 @@ import io
 from app.database import get_db
 from app.api.deps import get_owned_business
 from app.models.business import Business
+from app.models.media import Media
 from app.models.product import Product
+from app.services.media import MAX_UPLOAD_BYTES as MAX_PHOTO_BYTES, PhotoError, store_photo
 from app.schemas.product import ProductCreate, ProductRead, ProductUpdate
 
 router = APIRouter()
@@ -152,6 +155,53 @@ async def delete_product(
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
+    photo_id = product.photo_id
     await db.delete(product)
+    if photo_id:
+        await db.execute(delete(Media).where(Media.id == photo_id))
     await db.commit()
     return None
+
+
+async def _owned_product(db: AsyncSession, business_id: UUID, product_id: UUID) -> Product:
+    product = (await db.execute(select(Product).where(Product.id == product_id, Product.business_id == business_id))).scalar_one_or_none()
+    if product is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return product
+
+
+@router.put("/{business_id}/products/{product_id}/photo", response_model=ProductRead)
+async def set_product_photo(
+    product_id: UUID,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    business: Business = Depends(get_owned_business),
+):
+    """Add or replace the photo the agent sends when a customer asks to see this product."""
+    product = await _owned_product(db, business.id, product_id)
+    raw = await file.read(MAX_PHOTO_BYTES + 1)
+    try:
+        media = store_photo(db, business.id, "product", raw)
+    except PhotoError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    old = product.photo_id
+    await db.flush()
+    product.photo_id = media.id
+    if old:
+        await db.execute(delete(Media).where(Media.id == old))
+    await db.commit()
+    await db.refresh(product)
+    return product
+
+
+@router.delete("/{business_id}/products/{product_id}/photo", response_model=ProductRead)
+async def remove_product_photo(product_id: UUID, db: AsyncSession = Depends(get_db), business: Business = Depends(get_owned_business)):
+    product = await _owned_product(db, business.id, product_id)
+    old = product.photo_id
+    product.photo_id = None
+    if old:
+        await db.flush()
+        await db.execute(delete(Media).where(Media.id == old))
+    await db.commit()
+    await db.refresh(product)
+    return product

@@ -1,5 +1,6 @@
 from app.config import settings
 from app.core.observability import report_ai_failure
+from app.services.media import photo_marker
 from app.core.plans import conversation_limit_for
 import json
 import httpx
@@ -59,7 +60,8 @@ def build_agent_payload(business, products, history: list[dict] | None, incoming
         catalogue_text += "No active products available at the moment.\n"
     else:
         for i, p in enumerate(products):
-            catalogue_text += f"- [{product_ref(i)}] {p.name} | Category: {p.category} | Price: {format_naira(p.price_kobo)} | Stock: {p.quantity} | Desc: {p.description or 'None'}\n"
+            photo = " | Photo: yes" if getattr(p, "photo_id", None) else ""
+            catalogue_text += f"- [{product_ref(i)}] {p.name} | Category: {p.category} | Price: {format_naira(p.price_kobo)} | Stock: {p.quantity} | Desc: {p.description or 'None'}{photo}\n"
 
     # Construct the knowledge context
     knowledge_text = build_knowledge_text(business.agent_knowledge)
@@ -85,6 +87,10 @@ CHECKOUT:
 - If the customer explicitly confirms they want to buy, use the `generate_payment_link` tool.
 - Pass each product's reference from the catalogue (e.g. P1) and the quantity. Do NOT pass prices: the total is calculated automatically from the catalogue.
 - Prices are fixed. Never agree to a discount or a different price.
+
+PHOTOS:
+- If the customer asks to see a product (a picture, photo, "how does it look", "send pic"), call `send_product_photo` with the references of the products they mean. Only products marked "Photo: yes" have one.
+- If they ask for a photo of a product without one, say there's no photo yet and offer to describe it.
 
 FEEDBACK/RESOLUTION:
 - When the conversation seems fully resolved (e.g., the customer says 'thanks', 'goodbye', or has no more questions), you MUST call the `mark_resolved` tool instead of saying goodbye. Do not use this tool until the issue is fully addressed.
@@ -129,6 +135,26 @@ TONE: {tone}
         }
     ]
 
+    if any(getattr(p, "photo_id", None) for p in products or []):
+        tools.append({
+            "type": "function",
+            "function": {
+                "name": "send_product_photo",
+                "description": "Sends the customer the photo of each product they asked to see, with its name and price.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "refs": {
+                            "type": "array",
+                            "description": "Catalogue references of the products to show, e.g. [\"P1\"]. At most 3.",
+                            "items": {"type": "string"}
+                        }
+                    },
+                    "required": ["refs"]
+                }
+            }
+        })
+
     if business.paystack_subaccount_code:
         tools.append({
             "type": "function",
@@ -168,6 +194,30 @@ TONE: {tone}
         "temperature": 0.2
     }
     return payload
+
+
+MAX_PHOTOS = 3
+
+
+def photo_reply(refs, ref_map: dict, text: str | None) -> str:
+    """The reply for send_product_photo: one "[photo:<id>] *Name* - price" line per product that
+    has a photo (the worker sends each as a photo with that caption), then any words the model
+    added. A product without a photo is said so, never invented."""
+    lines, missing = [], []
+    wanted = list(dict.fromkeys(str(r).strip().upper() for r in (refs or []) if r))[:MAX_PHOTOS]
+    for ref in wanted:
+        product = ref_map.get(ref)
+        if product is None:
+            continue
+        if product.photo_id:
+            lines.append(f"{photo_marker(product.photo_id)} *{product.name}* - {format_naira(product.price_kobo)}")
+        else:
+            missing.append(product.name)
+    if missing:
+        lines.append(f"There's no photo of {', '.join(missing)} yet, but I can tell you more about it.")
+    if text and text.strip():
+        lines.append(text.strip())
+    return "\n".join(lines) or "Sorry, I couldn't find that product. Which one would you like to see?"
 
 
 async def record_usage(business_id, conversation_id, model: str | None, usage: dict) -> None:
@@ -283,6 +333,10 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
                         return (None, True, False, False, total_tokens)
                     elif tool_call["function"]["name"] == "mark_resolved":
                         return (None, False, True, False, total_tokens)
+                    elif tool_call["function"]["name"] == "send_product_photo":
+                        args = json.loads(tool_call["function"]["arguments"] or "{}")
+                        reply = photo_reply(args.get("refs"), build_ref_map(products), message_data.get("content"))
+                        return (reply, False, False, False, total_tokens)
                     elif tool_call["function"]["name"] == "generate_payment_link":
                         # Generate the link using Paystack
                         args = json.loads(tool_call["function"]["arguments"] or "{}")
