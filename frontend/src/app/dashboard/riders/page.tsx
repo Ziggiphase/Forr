@@ -1,14 +1,17 @@
 "use client";
 
-import { useCallback, useState } from "react";
-import { Bike, Pencil, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Bike, ImagePlus, Pencil, Trash2 } from "lucide-react";
 import Dialog from "@/components/app/Dialog";
 import { buttonClass, Card, EmptyState, ErrorState, inputClass, LoadingCards, PageHeader } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import { type Rider, vehicleLine } from "@/lib/delivery";
+import { type Rider, riderPhotoUrl, vehicleLine } from "@/lib/delivery";
 import { useLoad } from "@/lib/useLoad";
 
 // Riders and drivers belong to the account: every business can hand orders to them.
+// Customers get a link to the rider card (photo, name, phone, vehicle) instead of the photo in the chat.
+
+const MAX_PHOTO_MB = 10;
 
 type Draft = { name: string; phone: string; vehicle: string; plate_number: string };
 const EMPTY: Draft = { name: "", phone: "", vehicle: "", plate_number: "" };
@@ -39,7 +42,7 @@ export default function RidersPage() {
     <div className="mx-auto w-full max-w-3xl space-y-6">
       <PageHeader
         title="Delivery riders"
-        subtitle="Riders and drivers you hand paid orders to. Customers are sent the rider's name and phone number."
+        subtitle="Riders and drivers you hand paid orders to. Customers get the rider's name and a link to their rider card, with photo, phone number and vehicle."
         action={state.status === "ready" && state.data.length > 0 ? add : undefined}
       />
       {error && <p className="rounded-lg bg-coral/10 px-3 py-2 text-sm text-ink">{error}</p>}
@@ -60,6 +63,7 @@ export default function RidersPage() {
           <ul className="divide-y divide-line">
             {state.data.map((r) => (
               <li key={r.id} className="flex items-center gap-3 px-4 py-3">
+                <Avatar rider={r} />
                 <div className="min-w-0 flex-1">
                   <p className="font-medium text-ink">{r.name}</p>
                   <p className="text-sm text-slate">
@@ -88,6 +92,7 @@ export default function RidersPage() {
               setEditing(null);
               reload();
             }}
+            onChanged={reload}
           />
         )}
       </Dialog>
@@ -95,13 +100,44 @@ export default function RidersPage() {
   );
 }
 
-function RiderForm({ rider, onSaved }: { rider: Rider | null; onSaved: () => void }) {
+function Avatar({ rider }: { rider: Rider }) {
+  const src = riderPhotoUrl(rider);
+  return src ? (
+    // eslint-disable-next-line @next/next/no-img-element -- served by the backend, already resized
+    <img src={src} alt="" className="h-10 w-10 shrink-0 rounded-full border border-line object-cover" />
+  ) : (
+    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-mist text-slate" aria-hidden>
+      <Bike className="h-5 w-5" />
+    </span>
+  );
+}
+
+function RiderForm({ rider, onSaved, onChanged }: { rider: Rider | null; onSaved: () => void; onChanged: () => void }) {
   const [draft, setDraft] = useState<Draft>(
     rider ? { name: rider.name, phone: rider.phone, vehicle: rider.vehicle ?? "", plate_number: rider.plate_number ?? "" } : EMPTY,
   );
+  // Once a new rider is added it is edited from then on, so a failed photo upload can be retried without a duplicate.
+  const [saved, setSaved] = useState<Rider | null>(rider);
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [removePhoto, setRemovePhoto] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const set = (key: keyof Draft) => (e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...draft, [key]: e.target.value });
+
+  const preview = useMemo(() => (photo ? URL.createObjectURL(photo) : null), [photo]);
+  useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
+  const shownPhoto = preview ?? (saved && !removePhoto ? riderPhotoUrl(saved) : null);
+
+  function pick(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return setError("Choose a photo (JPG, PNG or WebP).");
+    if (file.size > MAX_PHOTO_MB * 1024 * 1024) return setError(`That photo is over ${MAX_PHOTO_MB} MB. Choose a smaller one.`);
+    setError("");
+    setPhoto(file);
+    setRemovePhoto(false);
+  }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -111,7 +147,16 @@ function RiderForm({ rider, onSaved }: { rider: Rider | null; onSaved: () => voi
     setError("");
     try {
       const json = { ...draft, vehicle: draft.vehicle || null, plate_number: draft.plate_number || null };
-      await api(rider ? `/riders/${rider.id}` : "/riders", { method: rider ? "PUT" : "POST", json });
+      const result = await api<Rider>(saved ? `/riders/${saved.id}` : "/riders", { method: saved ? "PUT" : "POST", json });
+      if (!saved) onChanged(); // the list shows the new rider even if the photo upload below fails
+      setSaved(result);
+      if (photo) {
+        const form = new FormData();
+        form.append("file", photo);
+        await api(`/riders/${result.id}/photo`, { method: "PUT", body: form });
+      } else if (removePhoto && result.photo_id) {
+        await api(`/riders/${result.id}/photo`, { method: "DELETE" });
+      }
       onSaved();
     } catch (err) {
       setError(errorText(err));
@@ -121,6 +166,40 @@ function RiderForm({ rider, onSaved }: { rider: Rider | null; onSaved: () => voi
 
   return (
     <form onSubmit={save} className="space-y-4 text-sm">
+      <div>
+        <p className="font-medium text-ink">
+          Photo <span className="font-normal text-slate">(optional)</span>
+        </p>
+        <div className="mt-1 flex items-center gap-4">
+          {shownPhoto ? (
+            // eslint-disable-next-line @next/next/no-img-element -- served by the backend, already resized
+            <img src={shownPhoto} alt="" className="h-20 w-20 rounded-full border border-line object-cover" />
+          ) : (
+            <span className="flex h-20 w-20 items-center justify-center rounded-full border border-dashed border-line text-slate">
+              <ImagePlus className="h-6 w-6" aria-hidden />
+            </span>
+          )}
+          <div className="flex flex-col items-start gap-1">
+            <label className={`${buttonClass.secondary} cursor-pointer`}>
+              {shownPhoto ? "Change photo" : "Add photo"}
+              <input type="file" accept="image/*" onChange={pick} className="sr-only" />
+            </label>
+            {shownPhoto && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPhoto(null);
+                  setRemovePhoto(true);
+                }}
+                className="text-xs font-medium text-slate hover:text-error"
+              >
+                Remove photo
+              </button>
+            )}
+          </div>
+        </div>
+        <p className="mt-1 text-xs text-slate">A clear photo of their face. Customers see it on the rider card so they know who to expect.</p>
+      </div>
       <label className="block">
         <span className="font-medium text-ink">Name</span>
         <input value={draft.name} onChange={set("name")} className={inputClass} autoComplete="off" />
@@ -128,7 +207,7 @@ function RiderForm({ rider, onSaved }: { rider: Rider | null; onSaved: () => voi
       <label className="block">
         <span className="font-medium text-ink">Phone number</span>
         <input value={draft.phone} onChange={set("phone")} inputMode="tel" className={inputClass} autoComplete="off" />
-        <span className="mt-1 block text-xs text-slate">Customers are sent this number so they can reach the rider.</span>
+        <span className="mt-1 block text-xs text-slate">Shown on the rider card so customers can call or WhatsApp the rider.</span>
       </label>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
@@ -142,7 +221,7 @@ function RiderForm({ rider, onSaved }: { rider: Rider | null; onSaved: () => voi
       </div>
       {error && <p className="text-coral">{error}</p>}
       <button type="submit" disabled={busy} className={`${buttonClass.primary} w-full`}>
-        {busy ? "Saving…" : rider ? "Save changes" : "Add rider"}
+        {busy ? "Saving…" : saved ? "Save changes" : "Add rider"}
       </button>
     </form>
   );

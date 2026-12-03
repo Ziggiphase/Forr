@@ -12,6 +12,7 @@ export type PublicOrder = DeliveryInfo & {
   created_at: string | null;
   paid_at: string | null;
   chat_link: string | null;
+  rider_photo: string | null; // the current photo's id
 };
 
 export { naira }; // shows kobo when there are any, like the agent

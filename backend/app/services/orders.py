@@ -187,6 +187,11 @@ def order_page_link(payment: Payment) -> str | None:
     return f"{checkout_link(payment.reference)}/done" if payment.reference else None
 
 
+def rider_card_link(payment: Payment) -> str | None:
+    """The rider card: photo, name, phone and vehicle of the rider bringing this order."""
+    return f"{checkout_link(payment.reference)}/rider" if payment.reference else None
+
+
 async def message_customer(db: AsyncSession, payment: Payment, text: str) -> bool:
     """Send a message in the chat the order came from and keep it in the Inbox. False if it couldn't be sent."""
     if not payment.conversation_id:

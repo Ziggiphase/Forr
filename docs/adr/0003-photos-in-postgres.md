@@ -39,4 +39,7 @@ storage account.
 - The database grows with photos. Move to object storage (Cloudinary, Supabase Storage or R2)
   before Neon's limit, or when there are many businesses. Only the two modules above change.
 - One photo per product for now. Several angles per product can come later.
+- Rider photos (added later, kind `rider`) belong to the account like riders do (`owner_id`, no
+  business). They aren't sent in the chat: customers see them on the rider card,
+  `/pay/{reference}/rider`, only while that rider is bringing their order.
 - Owners can't send photos from the Inbox yet.

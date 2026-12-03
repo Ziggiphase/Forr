@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Check, Phone } from "lucide-react";
-import { vehicleLine } from "@/lib/delivery";
+import { telLink, vehicleLine } from "@/lib/delivery";
 import type { PublicOrder } from "./Order";
+import RiderAvatar from "./RiderAvatar";
 
 // The customer's view of delivery on their receipt: where the order is, who's bringing it,
 // and the button that completes the order once they have it.
@@ -67,13 +69,19 @@ export default function DeliveryTracker({ order, onChange }: { order: PublicOrde
       </ol>
 
       {order.rider && order.delivery_status !== "received" && (
-        <div className="mt-4 rounded-lg bg-mist px-3 py-3 text-sm">
-          <p className="text-xs text-slate">Your rider</p>
-          <p className="font-semibold text-ink">{order.rider.name}</p>
-          {vehicleLine(order.rider) && <p className="text-slate">{vehicleLine(order.rider)}</p>}
-          <a href={`tel:${order.rider.phone.replace(/[^\d+]/g, "")}`} className="mt-1 inline-flex items-center gap-1.5 font-medium text-coral">
-            <Phone className="h-4 w-4" aria-hidden /> {order.rider.phone}
-          </a>
+        <div className="mt-4 flex gap-3 rounded-lg bg-mist px-3 py-3 text-sm">
+          <RiderAvatar reference={order.reference} name={order.rider.name} photo={order.rider_photo} size="sm" />
+          <div className="min-w-0">
+            <p className="text-xs text-slate">Your rider</p>
+            <p className="font-semibold text-ink">{order.rider.name}</p>
+            {vehicleLine(order.rider) && <p className="text-slate">{vehicleLine(order.rider)}</p>}
+            <a href={telLink(order.rider.phone)} className="mt-1 inline-flex items-center gap-1.5 font-medium text-coral">
+              <Phone className="h-4 w-4" aria-hidden /> {order.rider.phone}
+            </a>
+            <Link href={`/pay/${order.reference}/rider`} className="mt-1 block text-xs font-medium text-slate underline">
+              Open rider card
+            </Link>
+          </div>
         </div>
       )}
 
