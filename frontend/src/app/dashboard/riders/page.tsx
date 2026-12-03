@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Bike, ImagePlus, Pencil, Trash2 } from "lucide-react";
+import { Bike, Check, Copy, ImagePlus, Pencil, Send, Trash2 } from "lucide-react";
 import Dialog from "@/components/app/Dialog";
-import { buttonClass, Card, EmptyState, ErrorState, inputClass, LoadingCards, PageHeader } from "@/components/app/ui";
+import { Badge, buttonClass, Card, EmptyState, ErrorState, inputClass, LoadingCards, PageHeader } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import { type Rider, riderPhotoUrl, vehicleLine } from "@/lib/delivery";
+import { type Rider, riderPhotoUrl, riderStatus, vehicleLine } from "@/lib/delivery";
 import { useLoad } from "@/lib/useLoad";
 
 // Riders and drivers belong to the account: every business can hand orders to them.
@@ -47,6 +47,8 @@ export default function RidersPage() {
       />
       {error && <p className="rounded-lg bg-coral/10 px-3 py-2 text-sm text-ink">{error}</p>}
 
+      <InviteCard />
+
       {state.status === "loading" ? (
         <LoadingCards count={2} />
       ) : state.status === "error" ? (
@@ -55,7 +57,7 @@ export default function RidersPage() {
         <EmptyState
           icon={<Bike className="h-8 w-8" aria-hidden />}
           title="No riders yet"
-          text="Add the riders or drivers who deliver for you. Any of your businesses can use them."
+          text="Share your invite link with the riders who deliver for you, or add them yourself. Any of your businesses can use them."
           action={add}
         />
       ) : (
@@ -65,7 +67,9 @@ export default function RidersPage() {
               <li key={r.id} className="flex items-center gap-3 px-4 py-3">
                 <Avatar rider={r} />
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium text-ink">{r.name}</p>
+                  <p className="flex flex-wrap items-center gap-2 font-medium text-ink">
+                    {r.name} <Badge tone={riderStatus(r).tone}>{riderStatus(r).label}</Badge>
+                  </p>
                   <p className="text-sm text-slate">
                     {r.phone}
                     {vehicleLine(r) && ` · ${vehicleLine(r)}`}
@@ -224,5 +228,74 @@ function RiderForm({ rider, onSaved, onChanged }: { rider: Rider | null; onSaved
         {busy ? "Saving…" : saved ? "Save changes" : "Add rider"}
       </button>
     </form>
+  );
+}
+
+/** The link riders tap to join in the Forr Riders Telegram bot, where they add their own details and go online. */
+function InviteCard() {
+  const [invite, reload] = useLoad(useCallback(() => api<{ link: string | null }>("/riders/invite"), []));
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  if (invite.status !== "ready") return null;
+  const link = invite.data.link;
+  if (!link)
+    return (
+      <Card className="p-4 text-sm text-slate">
+        Riders will be able to join from Telegram once the Forr Riders bot is set up. Until then, add them yourself.
+      </Card>
+    );
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link!);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Couldn't copy. Select the link and copy it yourself.");
+    }
+  }
+
+  async function reset() {
+    if (!window.confirm("Make a new invite link? The current one will stop working. Riders who already joined stay.")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await api("/riders/invite/reset", { method: "POST" });
+      reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const message = `Join my delivery riders on Forr. Tap this link to open Telegram and set up: ${link}`;
+  return (
+    <Card className="space-y-3 p-4 text-sm">
+      <div>
+        <h2 className="font-semibold text-ink">Invite riders</h2>
+        <p className="text-slate">
+          Riders tap this link to open the Forr Riders bot in Telegram. They add their own name, phone, vehicle and photo, then tap Go online when they&apos;re ready for
+          orders.
+        </p>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <input readOnly value={link} onFocus={(e) => e.target.select()} className={`${inputClass} mt-0 font-mono text-xs`} aria-label="Rider invite link" />
+        <div className="flex gap-2">
+          <button type="button" onClick={copy} className={buttonClass.secondary}>
+            {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />} {copied ? "Copied" : "Copy"}
+          </button>
+          <a href={`https://wa.me/?text=${encodeURIComponent(message)}`} target="_blank" rel="noopener noreferrer" className={buttonClass.secondary}>
+            <Send className="h-4 w-4" aria-hidden /> WhatsApp
+          </a>
+        </div>
+      </div>
+      {error && <p className="text-coral">{error}</p>}
+      <button type="button" onClick={reset} disabled={busy} className="text-xs font-medium text-slate hover:text-ink">
+        Get a new link
+      </button>
+    </Card>
   );
 }

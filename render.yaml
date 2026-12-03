@@ -42,3 +42,5 @@ services:
         sync: false
       - key: CONTACT_EMAIL
         sync: false
+      - key: RIDER_BOT_TOKEN # the Forr Riders Telegram bot, from @BotFather (docs/rider-bot.md)
+        sync: false

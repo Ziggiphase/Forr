@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Badge, buttonClass, inputClass } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import { type DeliveryInfo, deliveryLabel, type Fulfilment, type Rider, vehicleLine } from "@/lib/delivery";
+import { type DeliveryInfo, deliveryLabel, type Fulfilment, type Rider, riderStatus, vehicleLine } from "@/lib/delivery";
 import { useLoad } from "@/lib/useLoad";
 
 const when = (iso: string | null) =>
@@ -126,6 +126,7 @@ export default function DeliveryPanel({
                 riders.data.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name} · {r.phone}
+                    {r.telegram_connected ? ` · ${riderStatus(r).label}` : ""}
                   </option>
                 ))}
             </select>

@@ -16,7 +16,7 @@ from app.core.encryption import decrypt_token
 from app.core.webhook_security import public_request_url, verify_twilio_signature
 from app.database import get_db
 from app.models.business import Business
-from app.services import queue
+from app.services import queue, rider_bot
 from app.services.channels import parse_telegram_update, parse_twilio_form, telegram_secret
 
 logger = logging.getLogger(__name__)
@@ -73,4 +73,19 @@ async def telegram_webhook(business_id: UUID, request: Request, db: AsyncSession
     message = parse_telegram_update(await request.json())
     if message:
         await queue.enqueue(db, business.id, message)
+    return {"ok": True}
+
+
+@router.post("/rider-bot")
+async def rider_bot_webhook(request: Request, db: AsyncSession = Depends(get_db)):
+    """Messages riders send the Forr Riders bot (services/rider_bot.py). Answered straight away:
+    no AI, just short database steps. Always 200, so a bad message isn't delivered again."""
+    given = request.headers.get("x-telegram-bot-api-secret-token") or ""
+    if not rider_bot.enabled() or not hmac.compare_digest(given, rider_bot.webhook_secret()):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid secret")
+    try:
+        await rider_bot.handle_update(db, await request.json())
+    except Exception:
+        await db.rollback()
+        logger.exception("Rider bot update failed")
     return {"ok": True}

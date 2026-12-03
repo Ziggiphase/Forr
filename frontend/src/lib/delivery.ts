@@ -1,8 +1,19 @@
 // Delivery after payment (backend: services/delivery.py).
 
-export type Rider = { id: string; name: string; phone: string; vehicle: string | null; plate_number: string | null; photo_id: string | null };
+export type Rider = {
+  id: string;
+  name: string;
+  phone: string;
+  vehicle: string | null;
+  plate_number: string | null;
+  photo_id: string | null;
+  /** Set by the rider in the Forr Riders bot; busy = on a delivery. */
+  status: "available" | "busy" | "offline";
+  /** Joined (or linked) through the bot, so they can say when they're available. */
+  telegram_connected: boolean;
+};
 /** The rider as the customer was told, saved on the order. */
-export type RiderDetails = Omit<Rider, "id" | "photo_id">;
+export type RiderDetails = Pick<Rider, "name" | "phone" | "vehicle" | "plate_number">;
 
 /** The owner's view of a rider's photo; the id in the query makes a new photo show at once. */
 export const riderPhotoUrl = (r: Rider) => (r.photo_id ? `/api/v1/riders/${r.id}/photo?v=${r.photo_id}` : null);
@@ -61,4 +72,12 @@ export function whatsappLink(phone: string): string {
   let digits = phone.replace(/\D/g, "");
   if (digits.length === 11 && digits.startsWith("0")) digits = `234${digits.slice(1)}`;
   return `https://wa.me/${digits}`;
+}
+
+/** How a rider's availability reads on the Riders page. */
+export function riderStatus(r: Rider): { label: string; tone: "ok" | "attention" | "muted" } {
+  if (!r.telegram_connected) return { label: "Not on Telegram", tone: "muted" };
+  if (r.status === "busy") return { label: "On a delivery", tone: "attention" };
+  if (r.status === "available") return { label: "Online", tone: "ok" };
+  return { label: "Offline", tone: "muted" };
 }
