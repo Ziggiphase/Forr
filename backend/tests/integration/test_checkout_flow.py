@@ -13,6 +13,11 @@ from app.services import orders as orders_service
 from app.services.orders import create_order
 
 ITEMS = [{"product_id": "p1", "name": "Tote", "quantity": 2, "unit_price_kobo": 850_000}]
+DELIVERY = {"fulfilment": "delivery", "address": "5 Bode Thomas St, Surulere", "landmark": "Near Total filling station", "phone": "0803 111 2222"}
+
+
+def start(email: str, **details) -> dict:
+    return {"email": email, **DELIVERY, **details}
 
 
 async def _order(business, created_at=None) -> str:
@@ -57,20 +62,20 @@ async def test_start_reuses_the_open_payment_and_uses_the_stored_price(business,
     ref = await _order(business)
     client = TestClient(app)
 
-    first = client.post(f"/api/v1/pay/{ref}/start", json={"email": "Kemi@Example.com"}).json()
-    again = client.post(f"/api/v1/pay/{ref}/start", json={"email": "kemi@example.com"}).json()
+    first = client.post(f"/api/v1/pay/{ref}/start", json=start("Kemi@Example.com")).json()
+    again = client.post(f"/api/v1/pay/{ref}/start", json=start("kemi@example.com")).json()
     assert first == again and len(calls) == 1
     assert calls[0]["amount"] == 1_700_000  # from the database, not the request
     assert calls[0]["callback_url"].endswith(f"/pay/{ref}/done")
     assert calls[0]["reference"].startswith(ref + "-")
-    assert client.post(f"/api/v1/pay/{ref}/start", json={"email": "not-an-email"}).status_code == 422
+    assert client.post(f"/api/v1/pay/{ref}/start", json=start("not-an-email")).status_code == 422
 
 
 async def test_expired_links_cannot_be_paid(business):
     ref = await _order(business, created_at=datetime.now(timezone.utc) - timedelta(days=2))
     client = TestClient(app)
     assert client.get(f"/api/v1/pay/{ref}").json()["status"] == "expired"
-    assert client.post(f"/api/v1/pay/{ref}/start", json={"email": "kemi@example.com"}).status_code == 410
+    assert client.post(f"/api/v1/pay/{ref}/start", json=start("kemi@example.com")).status_code == 410
 
 
 async def test_receipt_confirms_with_paystack_once_and_tells_the_customer(business, monkeypatch):
@@ -93,11 +98,11 @@ async def test_receipt_confirms_with_paystack_once_and_tells_the_customer(busine
 
     # Before the customer has started paying there is nothing to verify.
     assert client.get(f"/api/v1/pay/{ref}/status").json()["status"] == "pending"
-    client.post(f"/api/v1/pay/{ref}/start", json={"email": "kemi@example.com"})
+    client.post(f"/api/v1/pay/{ref}/start", json=start("kemi@example.com"))
     assert client.get(f"/api/v1/pay/{ref}/status").json()["status"] == "success"
     assert client.get(f"/api/v1/pay/{ref}/status").json()["status"] == "success"
     assert told == [ref]  # once, however often the receipt checks
-    assert client.post(f"/api/v1/pay/{ref}/start", json={"email": "kemi@example.com"}).status_code == 409
+    assert client.post(f"/api/v1/pay/{ref}/start", json=start("kemi@example.com")).status_code == 409
 
 
 async def test_underpaid_or_failed_attempts_are_not_marked_paid(business, monkeypatch):
@@ -111,7 +116,7 @@ async def test_underpaid_or_failed_attempts_are_not_marked_paid(business, monkey
     monkeypatch.setattr(orders_service, "verify_transaction", failed)
     ref = await _order(business)
     client = TestClient(app)
-    client.post(f"/api/v1/pay/{ref}/start", json={"email": "kemi@example.com"})
+    client.post(f"/api/v1/pay/{ref}/start", json=start("kemi@example.com"))
     assert client.get(f"/api/v1/pay/{ref}/status").json()["status"] == "failed"
 
     async with async_session() as db:
@@ -196,3 +201,66 @@ async def test_paying_takes_the_items_out_of_stock_exactly_once(business, monkey
         paid = await db.get(Payment, order_id)
         assert paid.status == "success"
         assert paid.fee_kobo == 53_501  # Paystack didn't say, so estimated: 1.5% of N29,001 + N100
+
+
+async def test_checkout_saves_delivery_details_for_the_owner_only(business, monkeypatch):
+    async def fake_init(email, amount, metadata, subaccount=None, callback_url=None, reference=None):
+        return {"status": True, "data": {"authorization_url": "https://paystack.example/x", "reference": reference}}
+
+    monkeypatch.setattr(pay_api, "initialize_transaction", fake_init)
+    ref = await _order(business)
+    client = TestClient(app)
+    url = f"/api/v1/pay/{ref}/start"
+
+    # Delivery needs a real address and a phone number the rider can call.
+    assert client.post(url, json=start("kemi@example.com", address="Lagos")).status_code == 422
+    assert client.post(url, json=start("kemi@example.com", address=None)).status_code == 422
+    assert client.post(url, json=start("kemi@example.com", phone="call me")).status_code == 422
+    assert client.post(url, json={"email": "kemi@example.com"}).status_code == 422
+    assert client.post(url, json=start("kemi@example.com", note="  Call   when you   arrive ")).status_code == 200
+
+    async with async_session() as db:
+        p = (await db.execute(select(Payment).where(Payment.reference == ref))).scalar_one()
+        assert (p.fulfilment, p.delivery_address, p.delivery_landmark) == ("delivery", DELIVERY["address"], DELIVERY["landmark"])
+        assert p.contact_phone == "0803 111 2222" and p.delivery_note == "Call when you arrive"
+    await engine.dispose()
+
+    # The customer's page shows where it's going, but never the phone number.
+    page = client.get(f"/api/v1/pay/{ref}")
+    assert page.json()["delivery_address"] == DELIVERY["address"] and page.json()["offers_pickup"] is True
+    assert "0803 111 2222" not in page.text
+
+    # Changing to pickup before paying replaces the address; the shop's address is shown instead.
+    assert client.post(url, json=start("kemi@example.com", fulfilment="pickup", address=None)).status_code == 200
+    page = client.get(f"/api/v1/pay/{ref}").json()
+    assert page["fulfilment"] == "pickup" and page["delivery_address"] is None and page["pickup_address"] == business.address
+
+
+async def test_online_only_shops_do_not_offer_pickup(business, monkeypatch):
+    async with async_session() as db:
+        biz = await db.get(type(business), business.id)
+        biz.service_mode = "online-remote-only"
+        await db.commit()
+    ref = await _order(business)
+    client = TestClient(app)
+    assert client.get(f"/api/v1/pay/{ref}").json()["offers_pickup"] is False
+    res = client.post(f"/api/v1/pay/{ref}/start", json=start("kemi@example.com", fulfilment="pickup", address=None))
+    assert res.status_code == 400 and "only delivers" in res.json()["detail"]
+
+
+async def test_the_payment_message_says_what_happens_next(business, monkeypatch):
+    sent = []
+
+    async def fake_send(biz, channel, to, text):
+        sent.append(text)
+
+    monkeypatch.setattr(orders_service.channels, "send_text", fake_send)
+    ref = await _order(business)
+    async with async_session() as db:
+        p = (await db.execute(select(Payment).where(Payment.reference == ref))).scalar_one()
+        p.fulfilment = "pickup"
+        await orders_service.tell_customer_paid(db, p)
+        p.fulfilment = "delivery"
+        await orders_service.tell_customer_paid(db, p)
+    assert f"pick it up at {business.address}" in sent[0]
+    assert "when a rider is on the way" in sent[1]

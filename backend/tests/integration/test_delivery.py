@@ -215,3 +215,34 @@ async def test_rider_card(business, sent):
     await engine.dispose()
     async with async_session() as db:
         assert (await db.execute(select(Media).where(Media.kind == "rider"))).scalars().all() == []
+
+
+async def test_pickup_orders_are_marked_collected_without_a_rider(business, sent):
+    order_id, reference = await _order(business)
+    await engine.dispose()
+    async with async_session() as db:
+        order = await db.get(Payment, uuid.UUID(order_id))
+        order.fulfilment, order.contact_phone = "pickup", "0803 111 2222"
+        await db.commit()
+    owner = await _owner_client(business)
+    url = f"/api/v1/businesses/{business.id}/orders/{order_id}/delivery"
+
+    listed = owner.get(f"/api/v1/businesses/{business.id}/orders").json()[0]
+    assert listed["fulfilment"] == "pickup" and listed["contact_phone"] == "0803 111 2222" and listed["pickup_address"] == business.address
+
+    assert TestClient(app).post(f"/api/v1/pay/{reference}/received").status_code == 409  # the customer can't skip ahead
+    res = owner.post(url, json={"status": "received"})
+    assert res.status_code == 200 and res.json()["delivery_status"] == "received"
+    assert "Thank you for picking up" in sent[-1]
+    assert owner.post(url, json={"status": "received"}).status_code == 400  # already complete
+    await engine.dispose()
+    async with async_session() as db:
+        notes = (await db.execute(select(Notification).where(Notification.user_id == business.owner_id))).scalars().all()
+    assert notes == []  # the owner did it, so no "Order received" notification
+
+
+async def test_delivery_orders_cannot_be_marked_collected(business, sent):
+    order_id, _ = await _order(business)
+    owner = await _owner_client(business)
+    res = owner.post(f"/api/v1/businesses/{business.id}/orders/{order_id}/delivery", json={"status": "received"})
+    assert res.status_code == 400

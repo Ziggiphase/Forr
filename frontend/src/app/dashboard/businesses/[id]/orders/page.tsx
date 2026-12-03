@@ -3,19 +3,21 @@
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { ShoppingBag } from "lucide-react";
+import { MapPin, Phone, ShoppingBag, Store } from "lucide-react";
 import Dialog from "@/components/app/Dialog";
 import DeliveryPanel from "@/components/app/orders/DeliveryPanel";
 import PayoutAccount from "@/components/app/orders/PayoutAccount";
 import { Badge, buttonClass, Card, EmptyState, ErrorState, LoadingCards, NotFoundState, PageHeader } from "@/components/app/ui";
 import { api } from "@/lib/api";
-import { type DeliveryInfo, deliveryLabel } from "@/lib/delivery";
+import { type DeliveryInfo, deliveryLabel, type FulfilmentDetails, mapsLink, telLink } from "@/lib/delivery";
 import { naira, paymentStatus } from "@/lib/format";
 import { businessPath } from "@/lib/site";
 import { useLoad } from "@/lib/useLoad";
 
-type Order = DeliveryInfo & {
+type Order = DeliveryInfo &
+  FulfilmentDetails & {
   id: string;
+  contact_phone: string | null;
   order_reference: string;
   paystack_reference: string;
   amount_kobo: number;
@@ -170,7 +172,7 @@ function Orders() {
                       </td>
                       <td className="px-4 py-3">
                         {o.status === "success" ? (
-                          <Badge tone={deliveryLabel(o.delivery_status).tone}>{deliveryLabel(o.delivery_status).label}</Badge>
+                          <Badge tone={deliveryLabel(o.delivery_status, o.fulfilment).tone}>{deliveryLabel(o.delivery_status, o.fulfilment).label}</Badge>
                         ) : (
                           <span className="text-slate">—</span>
                         )}
@@ -245,12 +247,14 @@ function Orders() {
                 </div>
               </dl>
             )}
+            {shown.fulfilment && <Fulfilment order={shown} />}
             {shown.status === "success" && (
               <DeliveryPanel
                 key={shown.id}
                 businessId={id}
                 orderId={shown.id}
                 info={shown}
+                fulfilment={shown.fulfilment}
                 onChange={(info) => {
                   setOpen({ ...shown, ...info });
                   reload();
@@ -266,5 +270,34 @@ function Orders() {
         )}
       </Dialog>
     </div>
+  );
+}
+
+/** Delivery or pickup, as the customer gave it at checkout, with the phone number to call. */
+function Fulfilment({ order }: { order: Order }) {
+  const pickup = order.fulfilment === "pickup";
+  return (
+    <section className="space-y-2 rounded-xl border border-line p-4" aria-label={pickup ? "Pickup" : "Delivery address"}>
+      <h3 className="flex items-center gap-2 font-semibold text-ink">
+        {pickup ? <Store className="h-4 w-4 text-slate" aria-hidden /> : <MapPin className="h-4 w-4 text-slate" aria-hidden />}
+        {pickup ? "Customer is picking it up" : "Deliver to"}
+      </h3>
+      {!pickup && order.delivery_address && (
+        <p className="text-ink">
+          {order.delivery_address}
+          {order.delivery_landmark && <span className="block text-slate">Landmark: {order.delivery_landmark}</span>}
+          <a href={mapsLink(order.delivery_address, order.delivery_landmark)} target="_blank" rel="noopener noreferrer" className="mt-1 block text-xs font-medium text-coral hover:underline">
+            Open in Google Maps
+          </a>
+        </p>
+      )}
+      {pickup && order.pickup_address && <p className="text-slate">From {order.pickup_address}</p>}
+      {order.delivery_note && <p className="rounded-lg bg-mist px-3 py-2 text-ink">&ldquo;{order.delivery_note}&rdquo;</p>}
+      {order.contact_phone && (
+        <a href={telLink(order.contact_phone)} className="inline-flex items-center gap-1.5 font-medium text-coral">
+          <Phone className="h-4 w-4" aria-hidden /> {order.contact_phone}
+        </a>
+      )}
+    </section>
   );
 }

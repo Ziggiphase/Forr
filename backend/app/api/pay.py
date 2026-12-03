@@ -5,10 +5,11 @@ never the customer's phone number or chat ID.
 """
 import logging
 import secrets
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +21,7 @@ from app.models.media import Media
 from app.models.payment import Payment
 from app.models.rider import Rider
 from app.services.delivery import CARD_OPEN, D, DeliveryError, change_delivery, delivery_summary
-from app.services.orders import chat_link, check_with_paystack, display_status, order_code
+from app.services.orders import chat_link, check_with_paystack, display_status, fulfilment_details, offers_pickup, order_code
 from app.services.paystack import initialize_transaction
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,9 @@ async def _summary(db: AsyncSession, payment: Payment, include_chat_link: bool =
         "chat_link": await chat_link(business, channel) if include_chat_link and business else None,
         "order_reference": order_code(payment),
         **delivery_summary(payment),
+        **fulfilment_details(payment, business),
+        "offers_pickup": offers_pickup(business),
+        "shop_address": business.address if offers_pickup(business) else None,  # where to pick up, before choosing
         "rider_photo": await _rider_photo_id(db, payment),
     }
 
@@ -79,6 +83,33 @@ async def read_order(reference: str, db: AsyncSession = Depends(get_db)):
 
 class StartPayment(BaseModel):
     email: EmailStr
+    fulfilment: Literal["delivery", "pickup"]
+    address: str | None = Field(default=None, max_length=300)
+    landmark: str | None = Field(default=None, max_length=150)
+    phone: str = Field(min_length=7, max_length=20)
+    note: str | None = Field(default=None, max_length=300)
+
+    @field_validator("address", "landmark", "phone", "note", mode="before")
+    @classmethod
+    def strip(cls, v):
+        if isinstance(v, str):
+            v = " ".join(v.split())
+            return v or None
+        return v
+
+    @field_validator("phone")
+    @classmethod
+    def phone_digits(cls, v: str) -> str:
+        digits = "".join(ch for ch in v if ch.isdigit())
+        if not 7 <= len(digits) <= 15 or any(ch not in "0123456789+ -()" for ch in v):
+            raise ValueError("Enter a phone number the rider can call.")
+        return v
+
+    @model_validator(mode="after")
+    def address_for_delivery(self):
+        if self.fulfilment == "delivery" and (not self.address or len(self.address) < 8):
+            raise ValueError("Enter the full delivery address: house number, street and area.")
+        return self
 
 
 @router.post("/pay/{reference}/start")
@@ -91,12 +122,22 @@ async def start_payment(reference: str, body: StartPayment, db: AsyncSession = D
     if status == "expired":
         raise HTTPException(status_code=410, detail="This link has expired. Ask in the chat for a new one.")
 
+    business = await db.get(Business, payment.business_id)
+    if body.fulfilment == "pickup" and not offers_pickup(business):
+        raise HTTPException(status_code=400, detail="This shop only delivers. Enter a delivery address.")
+    # Saved on every attempt, so the details used are the last ones the customer gave before paying.
+    payment.fulfilment = body.fulfilment
+    payment.delivery_address = body.address if body.fulfilment == "delivery" else None
+    payment.delivery_landmark = body.landmark if body.fulfilment == "delivery" else None
+    payment.contact_phone = body.phone
+    payment.delivery_note = body.note
+
     email = str(body.email).lower()
     # Reloading the page shouldn't start a second payment: reuse the open one for the same email.
     if payment.checkout_url and payment.customer_email == email:
+        await db.commit()
         return {"authorization_url": payment.checkout_url}
 
-    business = await db.get(Business, payment.business_id)
     # Each attempt needs its own Paystack reference; the link's reference stays the same.
     attempt_ref = f"{payment.reference}-{secrets.token_hex(3)}"
     try:

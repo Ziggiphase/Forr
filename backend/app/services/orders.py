@@ -212,9 +212,35 @@ async def message_customer(db: AsyncSession, payment: Payment, text: str) -> boo
     return True
 
 
+def offers_pickup(business: Business | None) -> bool:
+    """Customers can choose to pick up when the business has premises (not online-only) and an address."""
+    return bool(business and business.address and business.service_mode != "online-remote-only")
+
+
+def fulfilment_details(payment: Payment, business: Business | None, for_owner: bool = False) -> dict:
+    """Delivery or pickup, as the customer chose at checkout. The phone number is only for the owner:
+    public pages never show it (anyone with the link can open them)."""
+    details = {
+        "fulfilment": payment.fulfilment,
+        "delivery_address": payment.delivery_address,
+        "delivery_landmark": payment.delivery_landmark,
+        "delivery_note": payment.delivery_note,
+        "pickup_address": business.address if business and payment.fulfilment == "pickup" else None,
+    }
+    if for_owner:
+        details["contact_phone"] = payment.contact_phone
+    return details
+
+
 async def tell_customer_paid(db: AsyncSession, payment: Payment) -> None:
     """Send 'Payment received' in the chat the order came from, and keep it in the Inbox."""
     text = f"Payment received: {format_naira(payment.amount)}. Thank you! Your order reference is {order_code(payment)}."
+    if payment.fulfilment == "pickup":
+        business = await db.get(Business, payment.business_id)
+        where = f" at {business.address}" if business and business.address else ""
+        text += f" You can pick it up{where}. Show this reference when you collect it."
+    elif payment.fulfilment == "delivery":
+        text += " We'll message you when a rider is on the way."
     await message_customer(db, payment, text)
 
 
@@ -225,5 +251,4 @@ async def chat_link(business: Business, channel: str | None) -> str | None:
         return f"https://wa.me/{digits}" if digits else None
     if channel == "telegram" and business.telegram_bot_username:
         return f"https://t.me/{business.telegram_bot_username}"
-    return None
     return None
