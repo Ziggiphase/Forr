@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # Where contact-form messages go. Falls back to SMTP_USER.
     CONTACT_EMAIL: str | None = None
 
+    # The Forr Riders Telegram bot (services/rider_bot.py): one bot for every business's riders,
+    # made with @BotFather. Without it, the Riders page has no invite link.
+    RIDER_BOT_TOKEN: str | None = None
+
     # Monitoring (roadmap 13h, docs/monitoring.md). Without SENTRY_DSN errors only go to the logs.
     SENTRY_DSN: str | None = None
     SENTRY_ENVIRONMENT: str = "development"

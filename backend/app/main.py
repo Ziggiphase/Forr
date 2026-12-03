@@ -5,7 +5,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 from app.config import settings
 from app.core.observability import log_context, new_request_id, setup_logging, setup_sentry
-from app.services.telegram_poller import poll_telegram
+from app.services import rider_bot
+from app.services.telegram_poller import poll_rider_bot, poll_telegram
 from app.worker import run_worker
 from app.api.auth import router as auth_router
 from app.api.users import router as users_router
@@ -42,6 +43,10 @@ async def lifespan(app: FastAPI):
     if not settings.PUBLIC_BASE_URL:
         # No public address, so Telegram can't reach a webhook: read updates by polling instead.
         tasks.append(asyncio.create_task(poll_telegram()))
+        if rider_bot.enabled():
+            tasks.append(asyncio.create_task(poll_rider_bot()))
+    else:
+        await rider_bot.point_webhook()
     yield
     for task in tasks:
         task.cancel()

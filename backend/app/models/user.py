@@ -26,6 +26,10 @@ class User(Base):
     # active or suspended; a suspended user can't log in or use the API.
     status = Column(String, nullable=False, server_default="active", default="active")
 
+    # The code in this account's rider invite link (t.me/<rider bot>?start=<code>). Made when the
+    # owner first opens it; replacing it stops the old link working.
+    rider_invite_code = Column(String, nullable=True, unique=True)
+
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

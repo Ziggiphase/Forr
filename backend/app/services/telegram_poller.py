@@ -13,7 +13,7 @@ from sqlalchemy.future import select
 from app.core.encryption import decrypt_token
 from app.database import async_session
 from app.models.business import Business
-from app.services import queue
+from app.services import queue, rider_bot
 from app.services.channels import TELEGRAM_API, parse_telegram_update
 
 logger = logging.getLogger(__name__)
@@ -47,3 +47,30 @@ async def poll_telegram() -> None:
             except Exception:
                 logger.exception("Telegram poller loop error")
             await asyncio.sleep(3)
+
+
+async def poll_rider_bot() -> None:
+    """The Forr Riders bot, locally. This removes the bot's webhook, so use a separate test bot
+    here, not the live one (the live backend sets its webhook again when it restarts)."""
+    logger.warning("Rider bot polling started (local development: no PUBLIC_BASE_URL)")
+    offset = 0
+    try:
+        await rider_bot.call("deleteWebhook")
+    except rider_bot.RiderBotError:
+        logger.exception("Couldn't remove the rider bot's webhook")
+    while True:
+        try:
+            updates = await rider_bot.call("getUpdates", {"offset": offset, "timeout": 20, "allowed_updates": ["message", "callback_query"]}, timeout=30.0)
+            for update in updates or []:
+                offset = update["update_id"] + 1
+                async with async_session() as db:
+                    try:
+                        await rider_bot.handle_update(db, update)
+                    except Exception:
+                        await db.rollback()
+                        logger.exception("Rider bot update failed")
+        except asyncio.CancelledError:
+            break
+        except rider_bot.RiderBotError:
+            logger.exception("Polling the rider bot failed")
+            await asyncio.sleep(5)

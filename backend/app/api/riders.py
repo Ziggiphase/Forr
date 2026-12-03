@@ -1,8 +1,10 @@
 """Delivery riders and drivers. They belong to the account, so every business of the owner can use them.
 
-A rider can have a photo. Customers don't get it in their chat; they see it on the rider card
+Riders can also join themselves through the account's invite link in the Forr Riders Telegram bot
+(services/rider_bot.py), and say there when they're available. A rider can have a photo. Customers don't get it in their chat; they see it on the rider card
 (api/pay.py, /pay/{reference}/rider) while that rider is bringing their order.
 """
+import secrets
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
@@ -13,8 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_active_user
 from app.database import get_db
 from app.models.media import Media
+from app.models.payment import Payment
 from app.models.rider import Rider
 from app.models.user import User
+from app.services import rider_bot
 from app.services.media import MAX_UPLOAD_BYTES, PhotoError, store_photo
 
 router = APIRouter()
@@ -35,8 +39,12 @@ class RiderIn(BaseModel):
         return v
 
 
-def _out(r: Rider) -> dict:
+def _out(r: Rider, busy: bool = False) -> dict:
+    """status: available, busy (on a delivery) or offline. Riders added by hand, without the bot,
+    can't say they're available, so they show as offline but can still be given orders by hand."""
     return {
+        "status": "busy" if busy else r.status,
+        "telegram_connected": bool(r.telegram_chat_id),
         "id": str(r.id),
         "name": r.name,
         "phone": r.phone,
@@ -60,7 +68,37 @@ async def get_owned_rider(
 @router.get("/riders")
 async def list_riders(current_user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(select(Rider).where(Rider.owner_id == current_user.id).order_by(Rider.name))).scalars().all()
-    return [_out(r) for r in rows]
+    busy = set(
+        (
+            await db.execute(
+                select(Payment.rider_id).where(Payment.rider_id.in_([r.id for r in rows]), Payment.delivery_status.in_(rider_bot.ON_DELIVERY))
+            )
+        ).scalars()
+    ) if rows else set()
+    return [_out(r, r.id in busy) for r in rows]
+
+
+@router.get("/riders/invite")
+async def rider_invite(current_user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
+    """The link riders tap to join this account in the Forr Riders bot. Made the first time it's asked for."""
+    username = await rider_bot.bot_username()
+    if not username:
+        return {"link": None}
+    if not current_user.rider_invite_code:
+        current_user.rider_invite_code = secrets.token_urlsafe(12)
+        await db.commit()
+    return {"link": rider_bot.invite_link(username, current_user.rider_invite_code)}
+
+
+@router.post("/riders/invite/reset")
+async def reset_rider_invite(current_user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
+    """A new link; the old one stops working. Riders who already joined stay."""
+    username = await rider_bot.bot_username()
+    if not username:
+        raise HTTPException(status_code=503, detail="The rider bot isn't set up yet.")
+    current_user.rider_invite_code = secrets.token_urlsafe(12)
+    await db.commit()
+    return {"link": rider_bot.invite_link(username, current_user.rider_invite_code)}
 
 
 @router.post("/riders", status_code=status.HTTP_201_CREATED)
@@ -83,11 +121,13 @@ async def update_rider(body: RiderIn, rider: Rider = Depends(get_owned_rider), d
 async def delete_rider(rider: Rider = Depends(get_owned_rider), db: AsyncSession = Depends(get_db)):
     """Orders keep the rider's details as the customer was told them; the photo goes."""
     photo_id = rider.photo_id
+    shops = await rider_bot.shop_names(db, rider.owner_id)
     await db.delete(rider)
     if photo_id:
         await db.flush()
         await db.execute(delete(Media).where(Media.id == photo_id))
     await db.commit()
+    await rider_bot.tell_removed(rider, shops)
 
 
 @router.put("/riders/{rider_id}/photo")
