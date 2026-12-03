@@ -8,7 +8,11 @@ export type Product = {
   quantity: number;
   category: string;
   status: "active" | "draft" | string;
+  photo_id: string | null; // the photo the agent sends when a customer asks to see it
 };
+
+/** A product photo's public address (WhatsApp fetches the same one). */
+export const photoUrl = (photoId: string) => `/api/v1/media/${photoId}`;
 
 export type ProductDraft = { name: string; price: string; quantity: string; category: string; description: string };
 

@@ -22,7 +22,9 @@ class InboundEvent(Base):
     external_id = Column(String, nullable=False)  # Telegram update_id, Twilio MessageSid, Meta message id
     customer_identifier = Column(String, nullable=False)
     customer_name = Column(String, nullable=True)
-    content = Column(Text, nullable=False)
+    content = Column(Text, nullable=False)  # the text, or a photo's caption ("" if none)
+    # A photo the customer sent: Telegram's file_id, or Twilio's media URL. Fetched by the worker.
+    photo_ref = Column(Text, nullable=True)
     status = Column(String, nullable=False, server_default="pending", default="pending")  # pending, processing, done, failed
     attempts = Column(Integer, nullable=False, server_default="0", default=0)
     last_error = Column(Text, nullable=True)

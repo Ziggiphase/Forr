@@ -29,7 +29,7 @@ async def test_a_repeated_delivery_is_queued_once(business):
 async def test_the_worker_answers_and_sends_the_reply(business, monkeypatch):
     sent, handled = [], []
 
-    async def fake_process(*args):
+    async def fake_process(*args, **kwargs):
         handled.append(args)
         return "Yes, it's in stock."
 
@@ -50,7 +50,7 @@ async def test_the_worker_answers_and_sends_the_reply(business, monkeypatch):
 
 
 async def test_a_failing_message_is_retried_then_marked_failed(business, monkeypatch):
-    async def broken(*args):
+    async def broken(*args, **kwargs):
         raise RuntimeError("AI down")
 
     monkeypatch.setattr(queue.inbox, "process_incoming_message", broken)
@@ -71,7 +71,7 @@ async def test_a_failing_message_is_retried_then_marked_failed(business, monkeyp
 
 
 async def test_an_undelivered_reply_is_recorded_not_retried(business, monkeypatch):
-    async def fake_process(*args):
+    async def fake_process(*args, **kwargs):
         return "Hello"
 
     async def refuse(*args):
@@ -88,7 +88,7 @@ async def test_an_undelivered_reply_is_recorded_not_retried(business, monkeypatc
 
 
 async def test_a_message_left_by_a_crashed_worker_is_picked_up_again(business, monkeypatch):
-    async def fake_process(*args):
+    async def fake_process(*args, **kwargs):
         return None  # e.g. Agent Mode off: nothing to send
 
     monkeypatch.setattr(queue.inbox, "process_incoming_message", fake_process)

@@ -11,7 +11,9 @@ from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.notification import Notification
 from app.services.agent import generate_agent_response
+from app.services.channels import ChannelError, fetch_photo
 from app.services.conversation_status import S, change_status
+from app.services.media import PhotoError, photo_marker, store_photo, without_photos
 
 logger = logging.getLogger(__name__)
 
@@ -48,9 +50,28 @@ def build_history(messages: list) -> list[dict]:
     history = []
     for m in messages:
         role = "user" if m.sender_type == "customer" else "assistant"
-        if m.content:
-            history.append({"role": role, "content": m.content})
+        # The model sees "(photo)" where a photo was, never the stored marker.
+        text = without_photos(m.content)
+        if text:
+            history.append({"role": role, "content": text})
     return history
+
+
+def photo_holding(business_name: str) -> str:
+    """What the customer hears after sending a photo: the owner looks at photos, not the AI."""
+    return f"Thanks for the photo! Someone from {business_name} will take a look and reply here shortly."
+
+
+async def receive_photo(session, business: Business, channel: str, photo_ref: str, caption: str) -> str:
+    """Download and keep a photo a customer sent; returns the message text to store
+    ("[photo:<id>] caption"). A photo that can't be fetched is still recorded, so the owner knows."""
+    try:
+        raw = await fetch_photo(business, channel, photo_ref)
+        media = store_photo(session, business.id, "customer", raw)
+        return f"{photo_marker(media.id)} {caption}".strip()
+    except (ChannelError, PhotoError) as e:
+        logger.warning(f"Couldn't keep a photo a customer sent to business {business.id}: {e}")
+        return f"(The customer sent a photo that couldn't be loaded.) {caption}".strip()
 
 
 async def process_incoming_message(
@@ -59,10 +80,13 @@ async def process_incoming_message(
     customer_identifier: str,
     customer_name: str | None,
     content: str,
+    photo_ref: str | None = None,
 ) -> str | None:
     """
     Saves an incoming customer message and, if the AI is handling the conversation,
     generates and saves its reply.
+    A photo from the customer (photo_ref) is kept and the chat is handed to the owner: the AI
+    doesn't look at pictures.
     Returns the reply to send to the customer, or None if nothing should be sent.
     """
     async with async_session() as session:
@@ -111,6 +135,8 @@ async def process_incoming_message(
         history = build_history(list(reversed(history_result.scalars().all())))
 
         # 2. Always save what the customer said, so the Inbox shows everything.
+        if photo_ref:
+            content = await receive_photo(session, business, channel, photo_ref, content)
         session.add(Message(conversation_id=conversation.id, sender_type="customer", content=content, created_at=now))
         conversation.last_activity_at = now
         conversation.is_unread = True
@@ -155,6 +181,22 @@ async def process_incoming_message(
             # manual, needs_human or limit_reached: the owner answers, not the AI.
             await session.commit()
             return None
+
+        # A photo ("do you have this?"): the owner identifies it, not the AI. Tell the customer
+        # someone is looking, and the owner that a photo is waiting.
+        if photo_ref:
+            change_status(conversation, S.NEEDS_HUMAN)
+            reply = save_reply(photo_holding(business.name))
+            session.add(
+                Notification(
+                    user_id=business.owner_id,
+                    title="A customer sent a photo",
+                    message=f"{conversation.customer_name or 'A customer'} sent {business.name} a photo. Have a look and reply in the Inbox.",
+                    link=f"/dashboard/businesses/{business.id}/inbox?conversation={conversation.id}",
+                )
+            )
+            await session.commit()
+            return reply
 
         # 5. Ask the AI
         try:

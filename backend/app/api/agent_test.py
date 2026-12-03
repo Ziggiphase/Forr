@@ -70,6 +70,14 @@ def describe_tool(name: str, arguments: str, products) -> str:
         return "[Test] Would hand this chat to you: the answer isn't in your products or answers. The customer would be told someone will reply shortly."
     if name == "mark_resolved":
         return "[Test] Would mark the chat resolved and ask the customer for a thumbs up or down."
+    if name == "send_product_photo":
+        try:
+            refs = json.loads(arguments or "{}").get("refs") or []
+        except json.JSONDecodeError:
+            refs = []
+        ref_map = build_ref_map(products)
+        names = [ref_map[r].name for r in (str(x).strip().upper() for x in refs) if r in ref_map]
+        return f"[Test] Would send the photo of {', '.join(names)}." if names else "[Test] Would ask which product the customer wants to see."
     if name == "generate_payment_link":
         try:
             lines = price_order(json.loads(arguments or "{}").get("items", []), build_ref_map(products))

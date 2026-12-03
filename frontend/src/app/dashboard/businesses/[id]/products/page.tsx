@@ -8,7 +8,7 @@ import ProductForm from "@/components/app/products/ProductForm";
 import ProductUpload from "@/components/app/products/ProductUpload";
 import { Badge, buttonClass, Card, EmptyState, ErrorState, LoadingCards, NotFoundState, PageHeader } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import type { Product } from "@/lib/catalogue";
+import { photoUrl, type Product } from "@/lib/catalogue";
 import { naira } from "@/lib/format";
 import { useLoad } from "@/lib/useLoad";
 
@@ -122,8 +122,18 @@ export default function ProductsPage() {
                   {shown.map((p) => (
                     <tr key={p.id} className="hover:bg-warm/60">
                       <td className="px-4 py-3">
-                        <span className="block font-medium text-ink">{p.name}</span>
-                        {p.description && <span className="block max-w-xs truncate text-xs text-slate">{p.description}</span>}
+                        <div className="flex items-center gap-3">
+                          {p.photo_id ? (
+                            // eslint-disable-next-line @next/next/no-img-element -- served by the backend, already resized
+                            <img src={photoUrl(p.photo_id)} alt="" className="h-10 w-10 shrink-0 rounded-md border border-line object-cover" loading="lazy" />
+                          ) : (
+                            <span className="h-10 w-10 shrink-0 rounded-md border border-dashed border-line" title="No photo" />
+                          )}
+                          <span className="min-w-0">
+                            <span className="block font-medium text-ink">{p.name}</span>
+                            {p.description && <span className="block max-w-xs truncate text-xs text-slate">{p.description}</span>}
+                          </span>
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-ink">{naira(p.price_kobo)}</td>
                       <td className="px-4 py-3">{p.quantity > 0 ? <span className="text-ink">{p.quantity}</span> : <Badge tone="attention">Out of stock</Badge>}</td>

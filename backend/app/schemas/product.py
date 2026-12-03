@@ -25,6 +25,7 @@ class ProductUpdate(BaseModel):
 class ProductRead(ProductBase):
     id: UUID
     business_id: UUID
+    photo_id: Optional[UUID] = None
     created_at: datetime
     updated_at: datetime
 

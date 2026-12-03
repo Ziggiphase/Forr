@@ -4,8 +4,9 @@ Webhooks call enqueue() and answer straight away; the worker calls run_once() in
 """
 import logging
 from datetime import datetime, timedelta, timezone
+from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,8 +14,10 @@ from app.core.observability import log_context
 from app.database import async_session
 from app.models.business import Business
 from app.models.inbound_event import InboundEvent
+from app.models.media import Media
 from app.services import inbox
-from app.services.channels import ChannelError, IncomingMessage, send_text
+from app.services.channels import ChannelError, IncomingMessage, send_photo, send_text
+from app.services.media import split_photos
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +38,7 @@ async def enqueue(db: AsyncSession, business_id, message: IncomingMessage) -> bo
             customer_identifier=message.customer_identifier,
             customer_name=message.customer_name,
             content=message.content,
+            photo_ref=message.photo_ref,
         )
         .on_conflict_do_nothing(constraint="uq_inbound_event_delivery")
         .returning(InboundEvent.id)
@@ -48,12 +52,15 @@ async def enqueue(db: AsyncSession, business_id, message: IncomingMessage) -> bo
 
 async def _claim(db: AsyncSession) -> InboundEvent | None:
     now = datetime.now(timezone.utc)
+    # Compared with the database's clock, which also stamped available_at: the app's clock can be
+    # a little behind it, and a message just queued would then look not yet due.
+    db_now = func.now()
     query = (
         select(InboundEvent)
         .where(
             or_(
-                (InboundEvent.status == "pending") & (InboundEvent.available_at <= now),
-                (InboundEvent.status == "processing") & (InboundEvent.claimed_at < now - STUCK_AFTER),
+                (InboundEvent.status == "pending") & (InboundEvent.available_at <= db_now),
+                (InboundEvent.status == "processing") & (InboundEvent.claimed_at < db_now - STUCK_AFTER),
             )
         )
         .order_by(InboundEvent.created_at)
@@ -83,7 +90,8 @@ async def _handle(db: AsyncSession, event: InboundEvent) -> bool:
     """Run the agent for one claimed event and send its reply."""
     try:
         reply = await inbox.process_incoming_message(
-            event.business_id, event.channel, event.customer_identifier, event.customer_name, event.content
+            event.business_id, event.channel, event.customer_identifier, event.customer_name, event.content,
+            photo_ref=event.photo_ref,
         )
     except Exception as e:  # the message wasn't stored: safe to try again
         logger.exception(f"Handling inbound event {event.id} failed")
@@ -101,7 +109,7 @@ async def _handle(db: AsyncSession, event: InboundEvent) -> bool:
     if reply:
         business = await db.get(Business, event.business_id)
         try:
-            await send_text(business, event.channel, event.customer_identifier, reply)
+            await send_reply(db, business, event.channel, event.customer_identifier, reply)
         except ChannelError as e:
             event.last_error = f"Reply not delivered: {e}"
             logger.error(f"Reply for inbound event {event.id} not delivered: {e}")
@@ -109,3 +117,27 @@ async def _handle(db: AsyncSession, event: InboundEvent) -> bool:
     event.processed_at = datetime.now(timezone.utc)
     await db.commit()
     return True
+
+
+async def send_reply(db: AsyncSession, business: Business, channel: str, to: str, reply: str) -> None:
+    """Send a reply that may hold product photos ("[photo:<id>] caption" lines, from the agent's
+    send_product_photo tool): each photo with its caption, then any remaining text."""
+    lines = reply.split("\n")
+    if not any(split_photos(line)[0] for line in lines):
+        await send_text(business, channel, to, reply)
+        return
+    rest = []
+    for line in lines:
+        ids, caption = split_photos(line)
+        try:
+            media = await db.get(Media, UUID(ids[0])) if ids else None
+        except ValueError:
+            media = None
+        # Only this business's own product photos; a marker the model made up is dropped.
+        if media is None or media.business_id != business.id or media.kind != "product":
+            if caption:
+                rest.append(caption)
+            continue
+        await send_photo(business, channel, to, media.data, media.id, caption)
+    if any(line.strip() for line in rest):
+        await send_text(business, channel, to, "\n".join(rest).strip())
