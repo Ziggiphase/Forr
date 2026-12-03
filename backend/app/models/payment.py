@@ -31,6 +31,14 @@ class Payment(Base):
     # Paystack payment page for the current attempt, reused if the customer reloads checkout.
     checkout_url = Column(String, nullable=True)
 
+    # What the customer gave at checkout (api/pay.py): "delivery" or "pickup", where to deliver, and
+    # a phone number for the business and rider. Empty for orders made before checkout asked.
+    fulfilment = Column(String, nullable=True)
+    delivery_address = Column(String, nullable=True)
+    delivery_landmark = Column(String, nullable=True)
+    contact_phone = Column(String, nullable=True)
+    delivery_note = Column(String, nullable=True)
+
     # Delivery after payment (services/delivery.py): empty until the owner starts it, then
     # preparing -> with_rider -> received (customer confirmed), or delivered (owner marked it).
     delivery_status = Column(String, nullable=True)
@@ -45,4 +53,5 @@ class Payment(Base):
             "delivery_status IS NULL OR delivery_status IN ('preparing', 'with_rider', 'delivered', 'received')",
             name="ck_payments_delivery_status",
         ),
+        CheckConstraint("fulfilment IS NULL OR fulfilment IN ('delivery', 'pickup')", name="ck_payments_fulfilment"),
     )

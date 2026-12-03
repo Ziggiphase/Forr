@@ -15,8 +15,8 @@ from app.models.business import Business
 from app.models.conversation import Conversation
 from app.models.payment import Payment
 from app.models.rider import Rider
-from app.services.delivery import OWNER_STEPS, DeliveryError, change_delivery, delivery_summary
-from app.services.orders import display_status, like_term, order_code
+from app.services.delivery import OWNER_STEPS, DeliveryError, change_delivery, collecting, delivery_summary
+from app.services.orders import display_status, fulfilment_details, like_term, order_code
 
 router = APIRouter()
 
@@ -64,13 +64,14 @@ async def list_orders(
             "fee_kobo": p.fee_kobo,
             "payout_kobo": p.amount - p.fee_kobo if p.fee_kobo is not None else None,
             **delivery_summary(p),
+            **fulfilment_details(p, business, for_owner=True),
         }
         for p, customer_name in rows
     ]
 
 
 class DeliveryUpdate(BaseModel):
-    status: str  # preparing, with_rider or delivered
+    status: str  # preparing, with_rider or delivered; received for a pickup order collected
     rider_id: UUID | None = None
 
 
@@ -86,7 +87,7 @@ async def update_delivery(
     payment = await db.get(Payment, order_id)
     if payment is None or payment.business_id != business.id:
         raise HTTPException(status_code=404, detail="Order not found")
-    if body.status not in OWNER_STEPS:
+    if body.status not in OWNER_STEPS and not collecting(payment, body.status):
         raise HTTPException(status_code=400, detail="Unknown delivery step")
     rider = None
     if body.rider_id:
@@ -94,7 +95,7 @@ async def update_delivery(
         if rider is None or rider.owner_id != business.owner_id:
             raise HTTPException(status_code=404, detail="Rider not found")
     try:
-        await change_delivery(db, payment, body.status, rider)
+        await change_delivery(db, payment, body.status, rider, by_owner=True)
     except DeliveryError as e:
         raise HTTPException(status_code=409, detail=str(e))
     return {"id": str(payment.id), "order_reference": order_code(payment), **delivery_summary(payment)}

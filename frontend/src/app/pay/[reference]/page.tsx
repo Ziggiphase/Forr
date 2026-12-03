@@ -3,9 +3,11 @@
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
+import DeliveryForm, { type DeliveryDraft, deliveryPayload, deliveryProblem, rememberDelivery, savedDelivery } from "@/components/pay/DeliveryForm";
 import { fetchOrder, Lines, naira, NotFound, Panel, type PublicOrder, Shop } from "@/components/pay/Order";
 
-// Site Blueprint: Checkout card. The customer checks the order, gives an email, and pays on Paystack.
+// Site Blueprint: Checkout card. The customer checks the order, says delivery or pickup (and where),
+// gives an email, and pays on Paystack.
 
 type Load = { kind: "loading" } | { kind: "ready"; order: PublicOrder } | { kind: "missing" } | { kind: "error"; message: string };
 
@@ -14,12 +16,16 @@ export default function CheckoutPage() {
   const router = useRouter();
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [email, setEmail] = useState("");
+  const [delivery, setDelivery] = useState<DeliveryDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
     fetchOrder(`/pay/${reference}`).then(
-      (order) => setLoad(order ? { kind: "ready", order } : { kind: "missing" }),
+      (order) => {
+        if (order) setDelivery(savedDelivery(order.offers_pickup));
+        setLoad(order ? { kind: "ready", order } : { kind: "missing" });
+      },
       (err) => setLoad({ kind: "error", message: err.message }),
     );
   }, [reference]);
@@ -33,13 +39,17 @@ export default function CheckoutPage() {
   async function pay(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    if (!delivery) return;
+    const problem = deliveryProblem(delivery);
+    if (problem) return setError(problem);
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter a valid email address for your receipt.");
+    rememberDelivery(delivery);
     setBusy(true);
     try {
       const res = await fetch(`/api/v1/pay/${reference}/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim() }),
+        body: JSON.stringify({ email: email.trim(), ...deliveryPayload(delivery) }),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : "Payment is unavailable right now. Please try again shortly.");
@@ -83,6 +93,15 @@ export default function CheckoutPage() {
         </p>
       ) : (
         <form onSubmit={pay} noValidate className="mt-6 space-y-4 border-t border-line pt-6">
+          {delivery && (
+            <DeliveryForm
+              draft={delivery}
+              onChange={(d) => {
+                setDelivery(d);
+                setError("");
+              }}
+              offersPickup={order.offers_pickup} shopAddress={order.shop_address} shopName={order.business_name} />
+          )}
           <label className="block text-sm font-medium text-ink">
             Email for your receipt
             <input

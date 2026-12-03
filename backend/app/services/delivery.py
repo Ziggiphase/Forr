@@ -5,6 +5,7 @@
        -> received (the customer tapped "I've received my order": the order is complete)
   The owner can also mark it delivered when the customer never confirms; it then shows as
   "Delivered, not confirmed by customer", and the customer can still confirm afterwards.
+  A pickup order (chosen at checkout) skips the rider: paid -> received when the owner marks it collected.
 
 Every change goes through change_delivery(); the database also refuses unknown values
 (check constraint ck_payments_delivery_status).
@@ -45,6 +46,11 @@ NEEDS_RIDER = frozenset({D.PREPARING, D.WITH_RIDER})
 
 class DeliveryError(ValueError):
     pass
+
+
+def collecting(payment: Payment, new: str) -> bool:
+    """The owner marking a pickup order collected: straight to complete, no rider."""
+    return payment.fulfilment == "pickup" and new == D.RECEIVED and payment.delivery_status is None
 
 
 def can_move(current: str | None, new: str) -> bool:
@@ -92,17 +98,20 @@ def customer_message(payment: Payment, step: Delivery) -> str:
         text = f"Your order {code} has been marked as delivered."
         text += f" If you have it, please confirm here: {link}" if link else ""
         text += " If you haven't received it, reply to this message."
+    elif payment.fulfilment == "pickup" and not payment.rider:
+        text = f"Thank you for picking up order {code}. It's complete."
     else:
         text = f"Thank you for confirming! Order {code} is complete."
     return text
 
 
-async def change_delivery(db: AsyncSession, payment: Payment, new: str, rider: Rider | None = None) -> None:
+async def change_delivery(db: AsyncSession, payment: Payment, new: str, rider: Rider | None = None, by_owner: bool = False) -> None:
     """Move an order to the next delivery step, tell the customer in their chat, and save.
     Raises DeliveryError for a move that isn't allowed."""
     if payment.status != "success":
         raise DeliveryError("Only paid orders can be delivered.")
-    if not can_move(payment.delivery_status, new):
+    picked_up = by_owner and collecting(payment, new)
+    if not picked_up and not can_move(payment.delivery_status, new):
         raise DeliveryError(f"An order can't go from {payment.delivery_status or 'paid'} to {new}.")
     step = D(new)
     if step in NEEDS_RIDER:
@@ -118,7 +127,7 @@ async def change_delivery(db: AsyncSession, payment: Payment, new: str, rider: R
     if step == D.RECEIVED:
         payment.received_at = now
         business = await db.get(Business, payment.business_id)
-        if business:
+        if business and not picked_up:  # the owner doesn't need telling what they just did
             db.add(Notification(
                 user_id=business.owner_id,
                 title="Order received",

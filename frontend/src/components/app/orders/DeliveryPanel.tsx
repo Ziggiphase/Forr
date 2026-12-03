@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Badge, buttonClass, inputClass } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import { type DeliveryInfo, deliveryLabel, type Rider, vehicleLine } from "@/lib/delivery";
+import { type DeliveryInfo, deliveryLabel, type Fulfilment, type Rider, vehicleLine } from "@/lib/delivery";
 import { useLoad } from "@/lib/useLoad";
 
 const when = (iso: string | null) =>
@@ -16,21 +16,24 @@ export default function DeliveryPanel({
   businessId,
   orderId,
   info,
+  fulfilment,
   onChange,
 }: {
   businessId: string;
   orderId: string;
   info: DeliveryInfo;
+  fulfilment: Fulfilment;
   onChange: (info: DeliveryInfo) => void;
 }) {
   const status = info.delivery_status;
-  const choosing = status === null || status === "preparing";
+  const pickup = fulfilment === "pickup" && !info.rider;
+  const choosing = !pickup && (status === null || status === "preparing");
   const [riders] = useLoad(useCallback(() => (choosing ? api<Rider[]>("/riders") : Promise.resolve([] as Rider[])), [choosing]));
   const [picked, setPicked] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function move(next: "preparing" | "with_rider" | "delivered") {
+  async function move(next: "preparing" | "with_rider" | "delivered" | "received") {
     const riderId = picked || undefined;
     if ((next === "preparing" || next === "with_rider") && !riderId && !info.rider) return setError("Choose a rider first.");
     if (next === "delivered" && !window.confirm("Mark as delivered without the customer confirming? They'll be asked to confirm, or to reply if they didn't get it.")) return;
@@ -50,7 +53,31 @@ export default function DeliveryPanel({
     }
   }
 
-  const label = deliveryLabel(status);
+  const label = deliveryLabel(status, pickup ? "pickup" : null);
+  if (pickup)
+    return (
+      <section className="space-y-3 rounded-xl border border-line p-4" aria-label="Pickup">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-ink">Pickup</h3>
+          <Badge tone={label.tone}>{label.label}</Badge>
+        </div>
+        {status === "received" ? (
+          <p className="flex items-start gap-2 rounded-lg bg-mist px-3 py-2 text-ink">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" aria-hidden />
+            Collected {when(info.received_at)}. This order is complete.
+          </p>
+        ) : (
+          <>
+            <p className="text-slate">When the customer collects it, mark it collected. They&apos;ll get a thank-you in their chat.</p>
+            {error && <p className="text-coral">{error}</p>}
+            <button type="button" disabled={busy} onClick={() => move("received")} className={buttonClass.primary}>
+              Mark collected
+            </button>
+          </>
+        )}
+      </section>
+    );
+
   return (
     <section className="space-y-3 rounded-xl border border-line p-4" aria-label="Delivery">
       <div className="flex items-center justify-between">

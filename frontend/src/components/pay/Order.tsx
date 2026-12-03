@@ -1,8 +1,11 @@
 // Shared by the customer Checkout and Receipt pages (no login, order data only).
-import type { DeliveryInfo } from "@/lib/delivery";
+import type { DeliveryInfo, FulfilmentDetails } from "@/lib/delivery";
 import { naira } from "@/lib/format";
 
-export type PublicOrder = DeliveryInfo & {
+export type PublicOrder = DeliveryInfo &
+  FulfilmentDetails & {
+  offers_pickup: boolean;
+  shop_address: string | null;
   order_reference: string;
   reference: string;
   business_name: string;

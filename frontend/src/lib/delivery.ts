@@ -13,6 +13,17 @@ export const orderRiderPhotoUrl = (reference: string, photoId: string) => `/api/
 /** "tel:" link for a phone number as typed ("0803 000 0000"). */
 export const telLink = (phone: string) => `tel:${phone.replace(/[^\d+]/g, "")}`;
 
+/** What the customer chose at checkout. null for orders from before checkout asked. */
+export type Fulfilment = "delivery" | "pickup" | null;
+
+export type FulfilmentDetails = {
+  fulfilment: Fulfilment;
+  delivery_address: string | null;
+  delivery_landmark: string | null;
+  delivery_note: string | null;
+  pickup_address: string | null;
+};
+
 export type DeliveryStatus = "preparing" | "with_rider" | "delivered" | "received" | null;
 
 export type DeliveryInfo = {
@@ -31,7 +42,16 @@ export const deliveryStatus: Record<string, { label: string; tone: "ok" | "atten
   received: { label: "Completed", tone: "ok" },
 };
 
-export const deliveryLabel = (s: DeliveryStatus) => deliveryStatus[s ?? "none"];
+export const deliveryLabel = (s: DeliveryStatus, fulfilment: Fulfilment = null) =>
+  fulfilment === "pickup" && s === null
+    ? { label: "To collect", tone: "attention" as const }
+    : fulfilment === "pickup" && s === "received"
+      ? { label: "Collected", tone: "ok" as const }
+      : deliveryStatus[s ?? "none"];
+
+/** Google Maps search for an address typed by a customer (the landmark helps in Nigerian addresses). */
+export const mapsLink = (address: string, landmark?: string | null) =>
+  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([address, landmark].filter(Boolean).join(", "))}`;
 
 /** "Motorbike · LAG-123-XY", or "" when neither is known. */
 export const vehicleLine = (r: RiderDetails) => [r.vehicle, r.plate_number].filter(Boolean).join(" · ");
