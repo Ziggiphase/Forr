@@ -1,6 +1,6 @@
 """Delivery after payment: the owner hands the order to a rider, the customer confirms they got it.
 
-  paid -> preparing (rider assigned; the customer gets the rider's details)
+  paid -> preparing (rider assigned; the customer gets a link to the rider card)
        -> with_rider (handed over; the customer gets a link to confirm when it arrives)
        -> received (the customer tapped "I've received my order": the order is complete)
   The owner can also mark it delivered when the customer never confirms; it then shows as
@@ -18,7 +18,7 @@ from app.models.business import Business
 from app.models.notification import Notification
 from app.models.payment import Payment
 from app.models.rider import Rider
-from app.services.orders import message_customer, order_code, order_page_link
+from app.services.orders import message_customer, order_code, order_page_link, rider_card_link
 
 
 class Delivery(StrEnum):
@@ -66,10 +66,22 @@ def describe_rider(details: dict) -> str:
     return f"{text}, {extra}" if extra else text
 
 
+# The rider card is open while the order is on its way; after the customer confirms, it closes.
+CARD_OPEN = frozenset({D.PREPARING, D.WITH_RIDER, D.DELIVERED})
+
+
 def customer_message(payment: Payment, step: Delivery) -> str:
+    """The chat names the rider and links to the rider card (photo, phone, vehicle), so the
+    photo isn't sent in the chat every time. Old orders without a link get the details as text."""
     code = order_code(payment)
     link = order_page_link(payment)
-    rider = describe_rider(payment.rider) if payment.rider else "your rider"
+    card = rider_card_link(payment)
+    if not payment.rider:
+        rider = "your rider"
+    elif card:
+        rider = f"{payment.rider['name']} (photo, phone and vehicle: {card})"
+    else:
+        rider = describe_rider(payment.rider)
     if step == D.PREPARING:
         text = f"Your order {code} is being got ready for delivery. Your rider is {rider}. We'll message you when it's on the way."
     elif step == D.WITH_RIDER:

@@ -7,7 +7,7 @@ import logging
 import secrets
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,8 +16,10 @@ from app.config import settings
 from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
+from app.models.media import Media
 from app.models.payment import Payment
-from app.services.delivery import D, DeliveryError, change_delivery, delivery_summary
+from app.models.rider import Rider
+from app.services.delivery import CARD_OPEN, D, DeliveryError, change_delivery, delivery_summary
 from app.services.orders import chat_link, check_with_paystack, display_status, order_code
 from app.services.paystack import initialize_transaction
 
@@ -50,7 +52,24 @@ async def _summary(db: AsyncSession, payment: Payment, include_chat_link: bool =
         "chat_link": await chat_link(business, channel) if include_chat_link and business else None,
         "order_reference": order_code(payment),
         **delivery_summary(payment),
+        "rider_photo": await _rider_photo_id(db, payment),
     }
+
+
+async def _rider_photo_id(db: AsyncSession, payment: Payment) -> str | None:
+    """The id of the rider's current photo, so the page's photo address changes when the photo does."""
+    media = await _rider_photo(db, payment)
+    return str(media.id) if media else None
+
+
+async def _rider_photo(db: AsyncSession, payment: Payment) -> Media | None:
+    """The photo of the rider bringing this order, only while the rider card is open."""
+    if not payment.rider_id or payment.delivery_status not in CARD_OPEN:
+        return None
+    rider = await db.get(Rider, payment.rider_id)
+    if rider is None or rider.photo_id is None:
+        return None
+    return await db.get(Media, rider.photo_id)
 
 
 @router.get("/pay/{reference}")
@@ -126,3 +145,33 @@ async def confirm_received(reference: str, db: AsyncSession = Depends(get_db)):
         except DeliveryError:
             raise HTTPException(status_code=409, detail="This order isn't out for delivery yet.")
     return await _summary(db, payment, include_chat_link=True)
+
+
+@router.get("/pay/{reference}/rider")
+async def rider_card(reference: str, db: AsyncSession = Depends(get_db)):
+    """The rider card the chat links to: who is bringing the order. The rider's details are the
+    ones the customer was told; it closes once the customer confirms they got the order."""
+    payment = await _order(db, reference)
+    if not payment.rider:
+        raise HTTPException(status_code=404, detail="No rider has been given this order yet.")
+    if payment.delivery_status not in CARD_OPEN:
+        raise HTTPException(status_code=410, detail="This delivery is complete, so the rider's details are no longer shown.")
+    business = await db.get(Business, payment.business_id)
+    return {
+        "reference": payment.reference,
+        "order_reference": order_code(payment),
+        "business_name": business.name if business else "",
+        "delivery_status": payment.delivery_status,
+        "rider": payment.rider,
+        "rider_photo": await _rider_photo_id(db, payment),
+    }
+
+
+@router.get("/pay/{reference}/rider/photo")
+async def rider_card_photo(reference: str, db: AsyncSession = Depends(get_db)):
+    media = await _rider_photo(db, await _order(db, reference))
+    if media is None:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    # The page adds ?v=<photo id>, so a new photo gets a new address. Private and short anyway:
+    # the photo stops being shown once the order is received.
+    return Response(content=media.data, media_type=media.content_type, headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})

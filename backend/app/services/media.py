@@ -48,10 +48,11 @@ def prepare_photo(raw: bytes) -> tuple[bytes, int, int]:
         raise PhotoError("That file isn't a photo Forr can read. Use a JPG, PNG or WebP.") from e
 
 
-def store_photo(db: AsyncSession, business_id, kind: str, raw: bytes) -> Media:
-    """Re-encode and add a photo to the session (the caller commits)."""
+def store_photo(db: AsyncSession, business_id, kind: str, raw: bytes, owner_id=None) -> Media:
+    """Re-encode and add a photo to the session (the caller commits). Rider photos have an
+    owner_id instead of a business_id."""
     data, width, height = prepare_photo(raw)
-    media = Media(id=uuid.uuid4(), business_id=business_id, kind=kind, content_type="image/jpeg", data=data, size_bytes=len(data), width=width, height=height)
+    media = Media(id=uuid.uuid4(), business_id=business_id, owner_id=owner_id, kind=kind, content_type="image/jpeg", data=data, size_bytes=len(data), width=width, height=height)
     db.add(media)
     return media
 

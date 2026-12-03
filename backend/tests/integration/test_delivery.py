@@ -10,6 +10,7 @@ from app.core.security import create_access_token
 from app.database import async_session, engine
 from app.main import app
 from app.models.conversation import Conversation
+from app.models.media import Media
 from app.models.message import Message
 from app.models.notification import Notification
 from app.models.payment import Payment
@@ -76,10 +77,10 @@ async def test_end_to_end_delivery(business, sent):
     assert rider.status_code == 201 and rider.json()["name"] == "Tunde"
     url = f"/api/v1/businesses/{business.id}/orders/{order_id}/delivery"
 
-    # About to hand it over: the customer gets the rider's details.
+    # About to hand it over: the customer gets the rider's name and a link to the rider card.
     res = owner.post(url, json={"status": "preparing", "rider_id": rider.json()["id"]})
     assert res.status_code == 200 and res.json()["delivery_status"] == "preparing"
-    assert "Tunde (0803 000 0000), Motorbike, plate LAG-123-XY" in sent[-1]
+    assert "Your rider is Tunde (photo, phone and vehicle: " in sent[-1] and f"/pay/{reference}/rider" in sent[-1]
 
     # Handed over: the customer gets a link to confirm.
     assert owner.post(url, json={"status": "with_rider"}).json()["delivery_status"] == "with_rider"
@@ -154,3 +155,63 @@ async def test_riders_belong_to_the_account(business, sent):
         assert order.rider_id is None and order.rider["name"] == "Tunde"
     await engine.dispose()
     assert owner.post(url, json={"status": "with_rider"}).status_code == 200  # still uses the saved details
+
+
+def png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new("RGB", (300, 300), (20, 120, 200)).save(out, "PNG")
+    return out.getvalue()
+
+
+async def test_rider_card(business, sent):
+    owner = await _owner_client(business)
+    rider = owner.post("/api/v1/riders", json={"name": "Tunde", "phone": "0803 000 0000", "vehicle": "Motorbike", "plate_number": "LAG-123-XY"}).json()
+    assert rider["photo_id"] is None
+    order_id, reference = await _order(business)
+    url = f"/api/v1/businesses/{business.id}/orders/{order_id}/delivery"
+    customer = TestClient(app)
+    assert customer.get(f"/api/v1/pay/{reference}/rider").status_code == 404  # no rider yet
+
+    # The owner adds a photo; only they can see it from the Riders page.
+    photo = owner.put(f"/api/v1/riders/{rider['id']}/photo", files={"file": ("tunde.png", png(), "image/png")})
+    assert photo.status_code == 200 and photo.json()["photo_id"]
+    assert owner.get(f"/api/v1/riders/{rider['id']}/photo").headers["content-type"] == "image/jpeg"
+    assert customer.get(f"/api/v1/riders/{rider['id']}/photo").status_code == 401
+    assert customer.get(f"/api/v1/media/{photo.json()['photo_id']}").status_code == 404  # not a public product photo
+    assert customer.get(f"/api/v1/pay/{reference}/rider/photo").status_code == 404  # not this order's rider yet
+
+    # Once the rider has the order, the card shows everything; the chat only carries the link.
+    owner.post(url, json={"status": "preparing", "rider_id": rider["id"]})
+    assert "0803" not in sent[-1] and "LAG-123-XY" not in sent[-1]
+    card = customer.get(f"/api/v1/pay/{reference}/rider").json()
+    assert card["rider"] == {"name": "Tunde", "phone": "0803 000 0000", "vehicle": "Motorbike", "plate_number": "LAG-123-XY"}
+    assert card["rider_photo"] == photo.json()["photo_id"] and card["business_name"] == business.name
+    assert customer.get(f"/api/v1/pay/{reference}/rider/photo").status_code == 200
+    assert customer.get(f"/api/v1/pay/{reference}").json()["rider_photo"] == photo.json()["photo_id"]
+
+    # A new photo shows on the card; removing it hides it.
+    new = owner.put(f"/api/v1/riders/{rider['id']}/photo", files={"file": ("new.png", png(), "image/png")}).json()["photo_id"]
+    assert customer.get(f"/api/v1/pay/{reference}/rider").json()["rider_photo"] == new != photo.json()["photo_id"]
+    assert customer.get(f"/api/v1/pay/{reference}/rider/photo").status_code == 200
+    assert owner.delete(f"/api/v1/riders/{rider['id']}/photo").json()["photo_id"] is None
+    assert customer.get(f"/api/v1/pay/{reference}/rider").json()["rider_photo"] is None
+    await engine.dispose()
+    async with async_session() as db:
+        assert (await db.execute(select(Media).where(Media.kind == "rider"))).scalars().all() == []
+
+    # After the customer confirms, the card closes.
+    owner.put(f"/api/v1/riders/{rider['id']}/photo", files={"file": ("tunde.png", png(), "image/png")})
+    owner.post(url, json={"status": "with_rider"})
+    customer.post(f"/api/v1/pay/{reference}/received")
+    assert customer.get(f"/api/v1/pay/{reference}/rider").status_code == 410
+    assert customer.get(f"/api/v1/pay/{reference}/rider/photo").status_code == 404
+
+    # Deleting the rider deletes the photo too.
+    assert owner.delete(f"/api/v1/riders/{rider['id']}").status_code == 204
+    await engine.dispose()
+    async with async_session() as db:
+        assert (await db.execute(select(Media).where(Media.kind == "rider"))).scalars().all() == []
