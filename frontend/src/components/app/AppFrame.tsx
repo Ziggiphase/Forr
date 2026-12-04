@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  Bell, Bot, Building2, ChartColumn, ChevronDown, CircleHelp, CreditCard, Inbox,
+  Bell, Bike, Bot, Building2, ChartColumn, ChevronDown, CircleHelp, CreditCard, Inbox,
   LayoutDashboard, LogOut, Menu, Package, Plug, Plus, Settings, ShoppingBag, User, X,
 } from "lucide-react";
 import { api, logout } from "@/lib/api";
@@ -126,6 +126,18 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
 
   const fullBleed = pathname.includes("/inbox");
 
+  const navLink = (active: boolean) =>
+    `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium ${active ? "bg-coral-tint text-coral-hover" : "text-ink hover:bg-mist"}`;
+  // Riders belong to the account, not one business, so the link shows in both sidebars.
+  const ridersActive = pathname.startsWith("/dashboard/riders");
+  const businessesActive = pathname === "/dashboard" || pathname.startsWith("/dashboard/businesses");
+  const ridersLink = (
+    <Link href="/dashboard/riders" aria-current={ridersActive ? "page" : undefined} className={navLink(ridersActive)}>
+      <Bike className="h-4 w-4" aria-hidden />
+      Delivery riders
+    </Link>
+  );
+
   const sidebar = (
     <nav className="flex flex-col gap-1 p-3" aria-label="App">
       {current ? (
@@ -141,9 +153,7 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
                 key={t.segment}
                 href={businessPath(current.id, t.segment)}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium ${
-                  active ? "bg-coral-tint text-coral-hover" : "text-ink hover:bg-mist"
-                }`}
+                className={navLink(active)}
               >
                 <Icon className="h-4 w-4" aria-hidden />
                 {t.label}
@@ -155,15 +165,17 @@ export default function AppFrame({ children }: { children: React.ReactNode }) {
               </Link>
             );
           })}
+          <div className="my-2 border-t border-line" aria-hidden />
+          {ridersLink}
         </>
       ) : (
-        <Link
-          href="/dashboard"
-          className="flex items-center gap-3 rounded-lg bg-coral-tint px-3 py-2 text-sm font-medium text-coral-hover"
-        >
-          <Building2 className="h-4 w-4" aria-hidden />
-          Businesses
-        </Link>
+        <>
+          <Link href="/dashboard" aria-current={businessesActive ? "page" : undefined} className={navLink(businessesActive)}>
+            <Building2 className="h-4 w-4" aria-hidden />
+            Businesses
+          </Link>
+          {ridersLink}
+        </>
       )}
     </nav>
   );
