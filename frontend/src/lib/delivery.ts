@@ -81,3 +81,10 @@ export function riderStatus(r: Rider): { label: string; tone: "ok" | "attention"
   if (r.status === "available") return { label: "Online", tone: "ok" };
   return { label: "Offline", tone: "muted" };
 }
+
+/** Automatic dispatch, as the Orders page shows it (backend: services/dispatch.py). */
+export type DispatchInfo = {
+  offered_to: string | null;
+  offer_expires_at: string | null;
+  awaiting_rider_since: string | null;
+};

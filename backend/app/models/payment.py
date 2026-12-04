@@ -46,6 +46,8 @@ class Payment(Base):
     # The rider's details as the customer was told them, kept even if the rider is edited or removed.
     rider = Column(JSONB, nullable=True)
     delivery_updated_at = Column(DateTime(timezone=True), nullable=True)
+    # Set when automatic dispatch found no available rider; cleared when one takes the order.
+    awaiting_rider_since = Column(DateTime(timezone=True), nullable=True)
     received_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (

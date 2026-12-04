@@ -90,15 +90,42 @@ MENU = keyboard([GO_ONLINE, GO_OFFLINE], [MY_STATUS])
 NO_KEYBOARD = {"remove_keyboard": True}
 
 
-async def send(chat_id: str, text: str, markup: dict | None = None) -> None:
-    payload = {"chat_id": chat_id, "text": text}
+async def send(chat_id: str, text: str, markup: dict | None = None) -> dict | None:
+    """Send a message; returns Telegram's message (with its message_id), or None if it failed."""
+    payload = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
     if markup:
         payload["reply_markup"] = markup
     try:
-        await call("sendMessage", payload)
+        return await call("sendMessage", payload)
     except RiderBotError:
-        # A rider who blocked the bot can't be messaged; nothing else depends on it.
+        # A rider who blocked the bot can't be messaged.
         logger.warning("Couldn't message rider chat %s", chat_id, exc_info=True)
+        return None
+
+
+def buttons(*row: tuple[str, str]) -> dict:
+    """One row of buttons under a message: (label, callback data)."""
+    return {"inline_keyboard": [[{"text": label, "callback_data": data} for label, data in row]]}
+
+
+async def edit_message(chat_id: str, message_id: str | None, text: str, markup: dict | None = None) -> None:
+    """Change a job message in place (its text and buttons). Old messages that can't be edited are left."""
+    if not message_id:
+        return
+    payload = {"chat_id": chat_id, "message_id": int(message_id), "text": text, "disable_web_page_preview": True}
+    payload["reply_markup"] = markup or {"inline_keyboard": []}
+    try:
+        await call("editMessageText", payload)
+    except RiderBotError:
+        logger.warning("Couldn't edit message %s in rider chat %s", message_id, chat_id, exc_info=True)
+
+
+async def answer_button(callback_id: str, text: str = "") -> None:
+    """Stop the button's loading spinner, with a short pop-up note."""
+    try:
+        await call("answerCallbackQuery", {"callback_query_id": callback_id, "text": text})
+    except RiderBotError:
+        logger.warning("Couldn't answer a button tap", exc_info=True)
 
 
 async def download_photo(file_id: str) -> bytes:
@@ -146,7 +173,11 @@ async def on_delivery(db: AsyncSession, rider_ids: list) -> bool:
 # ---- Updates from Telegram -------------------------------------------------------------------
 
 async def handle_update(db: AsyncSession, update: dict) -> None:
-    """Answer one Telegram update (a message from a rider). Never raises for bad input."""
+    """Answer one Telegram update (a message from a rider, or a tap on a job button)."""
+    if update.get("callback_query"):
+        from app.services import dispatch  # dispatch uses this module
+
+        return await dispatch.handle_button(db, update["callback_query"])
     message = update.get("message") or {}
     chat = message.get("chat") or {}
     if chat.get("type") != "private" or not chat.get("id"):
@@ -288,9 +319,12 @@ async def finish(db: AsyncSession, signup: RiderSignup, draft: dict, photo_id) -
 
 
 async def set_status(db: AsyncSession, chat_id: str, riders: list[Rider], status: str) -> None:
+    from app.services import dispatch  # dispatch uses this module
+
     now = datetime.now(timezone.utc)
     for rider in riders:
         rider.status, rider.status_changed_at = status, now
+        rider.missed_offers = 0
     await db.commit()
     shops = await shop_names_for(db, riders)
     if status == "available":
@@ -300,6 +334,11 @@ async def set_status(db: AsyncSession, chat_id: str, riders: list[Rider], status
     else:
         text = f"⚪ You're offline. You won't get new orders until you tap {GO_ONLINE}."
     await send(chat_id, text, MENU)
+    if status == "offline":
+        await dispatch.withdraw(db, riders)  # an offer they hadn't answered goes to someone else
+    if status == "available":
+        for owner_id in dict.fromkeys(r.owner_id for r in riders):
+            await dispatch.offer_waiting(db, owner_id)
 
 
 async def shop_names_for(db: AsyncSession, riders: list[Rider]) -> str:

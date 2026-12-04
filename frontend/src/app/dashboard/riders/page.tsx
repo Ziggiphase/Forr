@@ -47,6 +47,7 @@ export default function RidersPage() {
       />
       {error && <p className="rounded-lg bg-coral/10 px-3 py-2 text-sm text-ink">{error}</p>}
 
+      <DispatchSetting />
       <InviteCard />
 
       {state.status === "loading" ? (
@@ -296,6 +297,45 @@ function InviteCard() {
       <button type="button" onClick={reset} disabled={busy} className="text-xs font-medium text-slate hover:text-ink">
         Get a new link
       </button>
+    </Card>
+  );
+}
+
+/** Whether paid delivery orders are offered to available riders automatically (services/dispatch.py). */
+function DispatchSetting() {
+  const [settings, reload] = useLoad(useCallback(() => api<{ auto_dispatch: boolean; bot_ready: boolean }>("/riders/settings"), []));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (settings.status !== "ready" || !settings.data.bot_ready) return null;
+  const on = settings.data.auto_dispatch;
+
+  async function toggle() {
+    setBusy(true);
+    setError("");
+    try {
+      await api("/riders/settings", { method: "PUT", json: { auto_dispatch: !on } });
+      reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card className="p-4 text-sm">
+      <label className="flex items-start gap-3">
+        <input type="checkbox" checked={on} disabled={busy} onChange={toggle} className="mt-0.5 rounded border-line text-coral focus:ring-coral" />
+        <span>
+          <span className="block font-semibold text-ink">Assign delivery orders automatically</span>
+          <span className="block text-slate">
+            {on
+              ? "When a delivery order is paid, Forr offers it in Telegram to the online rider who has waited longest. If they don't accept within 3 minutes, it goes to the next one. You only hear from Forr if nobody is available."
+              : "Off: you choose a rider for each order on the Orders page."}
+          </span>
+        </span>
+      </label>
+      {error && <p className="mt-2 text-coral">{error}</p>}
     </Card>
   );
 }

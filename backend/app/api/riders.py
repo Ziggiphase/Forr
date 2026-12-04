@@ -18,7 +18,7 @@ from app.models.media import Media
 from app.models.payment import Payment
 from app.models.rider import Rider
 from app.models.user import User
-from app.services import rider_bot
+from app.services import dispatch, rider_bot
 from app.services.media import MAX_UPLOAD_BYTES, PhotoError, store_photo
 
 router = APIRouter()
@@ -88,6 +88,25 @@ async def rider_invite(current_user: User = Depends(get_current_active_user), db
         current_user.rider_invite_code = secrets.token_urlsafe(12)
         await db.commit()
     return {"link": rider_bot.invite_link(username, current_user.rider_invite_code)}
+
+
+class DispatchSettings(BaseModel):
+    auto_dispatch: bool
+
+
+@router.get("/riders/settings")
+async def rider_settings(current_user: User = Depends(get_current_active_user)):
+    return {"auto_dispatch": current_user.auto_dispatch, "bot_ready": rider_bot.enabled()}
+
+
+@router.put("/riders/settings")
+async def update_rider_settings(body: DispatchSettings, current_user: User = Depends(get_current_active_user), db: AsyncSession = Depends(get_db)):
+    """Assign paid delivery orders to available riders automatically (services/dispatch.py), or not."""
+    current_user.auto_dispatch = body.auto_dispatch
+    await db.commit()
+    if body.auto_dispatch:
+        await dispatch.offer_waiting(db, current_user.id)  # orders already waiting go out now
+    return {"auto_dispatch": current_user.auto_dispatch, "bot_ready": rider_bot.enabled()}
 
 
 @router.post("/riders/invite/reset")

@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Badge, buttonClass, inputClass } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
-import { type DeliveryInfo, deliveryLabel, type Fulfilment, type Rider, riderStatus, vehicleLine } from "@/lib/delivery";
+import { type DeliveryInfo, deliveryLabel, type DispatchInfo, type Fulfilment, type Rider, riderStatus, vehicleLine } from "@/lib/delivery";
 import { useLoad } from "@/lib/useLoad";
 
 const when = (iso: string | null) =>
@@ -17,8 +17,10 @@ export default function DeliveryPanel({
   orderId,
   info,
   fulfilment,
+  dispatch,
   onChange,
 }: {
+  dispatch?: DispatchInfo;
   businessId: string;
   orderId: string;
   info: DeliveryInfo;
@@ -53,7 +55,12 @@ export default function DeliveryPanel({
     }
   }
 
-  const label = deliveryLabel(status, pickup ? "pickup" : null);
+  const label =
+    status === null && dispatch?.offered_to
+      ? { label: "Offered", tone: "muted" as const }
+      : status === null && dispatch?.awaiting_rider_since
+        ? { label: "Waiting for a rider", tone: "attention" as const }
+        : deliveryLabel(status, pickup ? "pickup" : null);
   if (pickup)
     return (
       <section className="space-y-3 rounded-xl border border-line p-4" aria-label="Pickup">
@@ -99,7 +106,21 @@ export default function DeliveryPanel({
       ) : status === "preparing" ? (
         <p className="text-slate">The customer has the rider&apos;s details. Mark it handed over when the rider leaves.</p>
       ) : (
-        <p className="text-slate">Paid and ready to send. Choose who&apos;s delivering it; the customer gets their name and number.</p>
+        <>
+          {dispatch?.offered_to ? (
+            <p className="rounded-lg bg-mist px-3 py-2 text-ink">
+              Offered to <span className="font-medium">{dispatch.offered_to}</span> in Telegram, waiting for them to accept
+              {dispatch.offer_expires_at && ` (until ${new Date(dispatch.offer_expires_at).toLocaleTimeString("en-NG", { hour: "2-digit", minute: "2-digit" })})`}. If
+              they don&apos;t, it goes to the next available rider.
+            </p>
+          ) : dispatch?.awaiting_rider_since ? (
+            <p className="rounded-lg bg-coral-tint px-3 py-2 text-ink">No rider is available. It goes to the first rider who comes online.</p>
+          ) : null}
+          <p className="text-slate">
+            {dispatch?.offered_to || dispatch?.awaiting_rider_since ? "Or choose a rider yourself" : "Paid and ready to send. Choose who's delivering it"}; the customer gets
+            their name and a link to their rider card.
+          </p>
+        </>
       )}
 
       {info.rider && (
