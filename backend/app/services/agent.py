@@ -17,6 +17,7 @@ from app.models.subscription import Subscription
 from app.models.conversation import Conversation
 from app.models.usage_event import UsageEvent
 from app.services.email import send_email
+from app.services.delivery_pricing import pricing_of, pricing_text
 from app.services.orders import checkout_link, create_order
 
 logger = logging.getLogger(__name__)
@@ -26,8 +27,9 @@ class AgentUnavailable(Exception):
     """The AI couldn't produce a reply (no key, Groq down, timeout). Callers fall back to a person."""
 
 
-def build_knowledge_text(kb: dict | None) -> str:
-    """The business facts and owner-written Q&A pairs, as the agent sees them (AI Agent page)."""
+def build_knowledge_text(kb: dict | None, delivery_fees: str | None = None) -> str:
+    """The business facts and owner-written Q&A pairs, as the agent sees them (AI Agent page).
+    delivery_fees is the owner's fee list (services/delivery_pricing.py), which checkout charges."""
     kb = kb or {}
 
     def fact(key: str) -> str:
@@ -35,7 +37,11 @@ def build_knowledge_text(kb: dict | None) -> str:
         return value.strip() if isinstance(value, str) and value.strip() else "Not specified"
 
     text = "BUSINESS FACTS:\n"
-    text += f"Delivery Fee/Policy: {fact('delivery_fee')}\n"
+    if delivery_fees:
+        text += "Delivery Fees (by area; checkout adds the fee for the area the customer chooses):\n" + delivery_fees + "\n"
+        text += f"Delivery Notes: {fact('delivery_fee')}\n"
+    else:
+        text += f"Delivery Fee/Policy: {fact('delivery_fee')}\n"
     text += f"Return Policy: {fact('return_policy')}\n"
     text += f"Business Hours: {fact('business_hours')}\n"
 
@@ -64,7 +70,7 @@ def build_agent_payload(business, products, history: list[dict] | None, incoming
             catalogue_text += f"- [{product_ref(i)}] {p.name} | Category: {p.category} | Price: {format_naira(p.price_kobo)} | Stock: {p.quantity} | Desc: {p.description or 'None'}{photo}\n"
 
     # Construct the knowledge context
-    knowledge_text = build_knowledge_text(business.agent_knowledge)
+    knowledge_text = build_knowledge_text(business.agent_knowledge, pricing_text(business))
 
     tone = business.agent_tone or "Be helpful, professional, and concise."
 
@@ -362,8 +368,12 @@ async def generate_agent_response(business_id: str, incoming_message: str, conve
                             await db.commit()
 
                         summary = "\n".join(f"{line.quantity} x {line.name}: {format_naira(line.total_kobo)}" for line in order_lines)
+                        total = f"Total: {format_naira(amount_kobo)}"
+                        if pricing_of(business) is not None:
+                            # Checkout adds delivery once the customer picks their area (pickup is free).
+                            total = f"Items: {format_naira(amount_kobo)}\nDelivery: added at checkout for your area"
                         response_text = (
-                            f"{summary}\nTotal: {format_naira(amount_kobo)}\n\n"
+                            f"{summary}\n{total}\n\n"
                             f"Pay securely here: {checkout_link(order.reference)}\nPayments are handled by Paystack."
                         )
                         return (response_text, False, False, False, total_tokens)

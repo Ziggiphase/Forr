@@ -3,6 +3,7 @@
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import BusinessForm from "@/components/app/BusinessForm";
+import DeliveryFees from "@/components/app/DeliveryFees";
 import Dialog from "@/components/app/Dialog";
 import { buttonClass, Card, ErrorState, inputClass, NotFoundState, PageHeader, Skeleton } from "@/components/app/ui";
 import { api, errorText } from "@/lib/api";
@@ -57,6 +58,8 @@ export default function BusinessSettingsPage() {
           }}
         />
       </Card>
+
+      <DeliveryFees key={`fees-${business.id}`} business={business} />
 
       <Card className="border-error/40 p-6">
         <h2 className="font-semibold text-error">Delete this business</h2>

@@ -11,6 +11,13 @@ class Payment(Base):
     conversation_id = Column(UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True, index=True)
     
     amount = Column(Integer, nullable=False) # in smallest currency unit (e.g. kobo/cents)
+    # The items' total, without delivery. amount = items_kobo + delivery_fee_kobo once the customer
+    # chooses delivery or pickup at checkout. Empty for orders made before delivery fees.
+    items_kobo = Column(Integer, nullable=True)
+    # The delivery fee for the area the customer chose (0 for pickup or free delivery). Empty when
+    # the business hadn't set delivery fees.
+    delivery_fee_kobo = Column(Integer, nullable=True)
+    delivery_area = Column(String, nullable=True)
     currency = Column(String, nullable=False, default="NGN")
     
     status = Column(String, nullable=False, default="pending") # pending, success, failed

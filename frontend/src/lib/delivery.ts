@@ -33,7 +33,24 @@ export type FulfilmentDetails = {
   delivery_landmark: string | null;
   delivery_note: string | null;
   pickup_address: string | null;
+  /** null when the shop hadn't set delivery fees; 0 for pickup or free delivery. */
+  delivery_fee_kobo: number | null;
+  delivery_area: string | null;
 };
+
+/** The shop's delivery fees by area (backend: services/delivery_pricing.py). */
+export type DeliveryZone = { id?: string; name: string; fee_kobo: number };
+export type DeliveryPricing = { zones: DeliveryZone[]; elsewhere_kobo: number | null; free_over_kobo: number | null };
+
+/** What the checkout's area picker sends for an area that isn't listed. */
+export const ELSEWHERE = "elsewhere";
+
+/** The fee for an area, the same way checkout charges it; null when the area isn't one the shop delivers to. */
+export function deliveryFee(pricing: DeliveryPricing, area: string, itemsKobo: number): number | null {
+  const fee = area === ELSEWHERE ? pricing.elsewhere_kobo : (pricing.zones.find((z) => z.id === area)?.fee_kobo ?? null);
+  if (fee === null) return null;
+  return pricing.free_over_kobo !== null && itemsKobo >= pricing.free_over_kobo ? 0 : fee;
+}
 
 export type DeliveryStatus = "preparing" | "with_rider" | "delivered" | "received" | null;
 

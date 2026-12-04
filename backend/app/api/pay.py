@@ -20,6 +20,7 @@ from app.models.conversation import Conversation
 from app.models.media import Media
 from app.models.payment import Payment
 from app.models.rider import Rider
+from app.services.delivery_pricing import DeliveryFeeError, pricing_of, public_pricing, quote
 from app.services.delivery import CARD_OPEN, D, DeliveryError, change_delivery, delivery_summary
 from app.services.orders import chat_link, check_with_paystack, display_status, fulfilment_details, offers_pickup, order_code
 from app.services.paystack import initialize_transaction
@@ -27,6 +28,11 @@ from app.services.paystack import initialize_transaction
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def items_total(payment: Payment) -> int:
+    """The items' total without delivery (orders made before delivery fees only have amount)."""
+    return payment.items_kobo if payment.items_kobo is not None else payment.amount
 
 
 async def _order(db: AsyncSession, reference: str) -> Payment:
@@ -47,6 +53,9 @@ async def _summary(db: AsyncSession, payment: Payment, include_chat_link: bool =
         "business_name": business.name if business else "",
         "items": payment.items or [],
         "amount_kobo": payment.amount,
+        "items_kobo": items_total(payment),
+        # The area picker, while the customer can still choose; the receipt shows the fee paid instead.
+        "delivery_pricing": public_pricing(business) if display_status(payment) == "pending" else None,
         "status": display_status(payment),
         "created_at": payment.created_at.isoformat() if payment.created_at else None,
         "paid_at": payment.paid_at.isoformat() if payment.paid_at else None,
@@ -87,6 +96,8 @@ class StartPayment(BaseModel):
     address: str | None = Field(default=None, max_length=300)
     landmark: str | None = Field(default=None, max_length=150)
     phone: str = Field(min_length=7, max_length=20)
+    # A delivery area's id from delivery_pricing, or "elsewhere". Only asked when the shop set fees.
+    area: str | None = Field(default=None, max_length=20)
     note: str | None = Field(default=None, max_length=300)
 
     @field_validator("address", "landmark", "phone", "note", mode="before")
@@ -132,9 +143,27 @@ async def start_payment(reference: str, body: StartPayment, db: AsyncSession = D
     payment.contact_phone = body.phone
     payment.delivery_note = body.note
 
+    # The total is the items plus delivery to the chosen area, priced here from the shop's list.
+    items_kobo = items_total(payment)
+    pricing = pricing_of(business)
+    fee, area = None, None
+    if pricing is not None:
+        fee = 0
+        if body.fulfilment == "delivery":
+            try:
+                fee, area = quote(pricing, body.area, items_kobo)
+            except DeliveryFeeError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+    previous_amount = payment.amount
+    payment.items_kobo = items_kobo
+    payment.delivery_fee_kobo = fee
+    payment.delivery_area = area
+    payment.amount = items_kobo + (fee or 0)
+
     email = str(body.email).lower()
-    # Reloading the page shouldn't start a second payment: reuse the open one for the same email.
-    if payment.checkout_url and payment.customer_email == email:
+    # Reloading the page shouldn't start a second payment: reuse the open one for the same email
+    # and total (a Paystack payment's amount is fixed, so a new area or pickup needs a new one).
+    if payment.checkout_url and payment.customer_email == email and payment.amount == previous_amount:
         await db.commit()
         return {"authorization_url": payment.checkout_url}
 

@@ -1,5 +1,7 @@
 // Shapes returned by the backend API.
 
+import type { DeliveryPricing } from "@/lib/delivery";
+
 export type Business = {
   id: string;
   name: string;
@@ -11,6 +13,8 @@ export type Business = {
   agent_enabled: boolean;
   is_telegram_connected: boolean;
   is_whatsapp_connected: boolean;
+  /** Delivery fees by area; null when none are set. */
+  delivery_pricing: DeliveryPricing | null;
 };
 
 export type Overview = {

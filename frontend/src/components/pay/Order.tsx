@@ -1,5 +1,5 @@
 // Shared by the customer Checkout and Receipt pages (no login, order data only).
-import type { DeliveryInfo, FulfilmentDetails } from "@/lib/delivery";
+import type { DeliveryInfo, DeliveryPricing, FulfilmentDetails } from "@/lib/delivery";
 import { naira } from "@/lib/format";
 
 export type PublicOrder = DeliveryInfo &
@@ -11,6 +11,10 @@ export type PublicOrder = DeliveryInfo &
   business_name: string;
   items: { name?: string; quantity: number; unit_price_kobo: number }[];
   amount_kobo: number;
+  /** The items without delivery. */
+  items_kobo: number;
+  /** The shop's fees, while the order can still be paid (null when it set none). */
+  delivery_pricing: DeliveryPricing | null;
   status: "pending" | "success" | "failed" | "expired";
   created_at: string | null;
   paid_at: string | null;
@@ -50,7 +54,13 @@ export function Shop({ name }: { name: string }) {
   );
 }
 
-export function Lines({ order }: { order: PublicOrder }) {
+/** The delivery line under the items: the fee, "Free", or a prompt to choose the area. */
+export type DeliveryLine = { area: string | null; fee_kobo: number | null };
+
+export function Lines({ order, delivery }: { order: PublicOrder; delivery?: DeliveryLine | null }) {
+  // The receipt shows the fee that was charged; checkout passes the one for the area being chosen.
+  const line = delivery !== undefined ? delivery : order.fulfilment === "delivery" && order.delivery_fee_kobo !== null ? { area: order.delivery_area, fee_kobo: order.delivery_fee_kobo } : null;
+  const total = delivery !== undefined ? order.items_kobo + (delivery?.fee_kobo ?? 0) : order.amount_kobo;
   return (
     <table className="w-full text-left text-sm">
       <tbody className="divide-y divide-line">
@@ -65,9 +75,23 @@ export function Lines({ order }: { order: PublicOrder }) {
             <td className="py-3 text-right align-top font-medium text-ink">{naira(i.quantity * i.unit_price_kobo)}</td>
           </tr>
         ))}
+        {line && (
+          <>
+            <tr>
+              <td className="py-3 pr-3 text-slate">Items</td>
+              <td className="py-3 text-right text-ink">{naira(order.items_kobo)}</td>
+            </tr>
+            <tr>
+              <td className="py-3 pr-3 text-slate">
+                Delivery{line.area && <span className="block text-xs">{line.area}</span>}
+              </td>
+              <td className="py-3 text-right align-top text-ink">{line.fee_kobo === null ? <span className="text-slate">Choose your area</span> : line.fee_kobo === 0 ? "Free" : naira(line.fee_kobo)}</td>
+            </tr>
+          </>
+        )}
         <tr>
           <td className="pt-4 text-base font-semibold text-ink">Total</td>
-          <td className="pt-4 text-right text-base font-semibold text-ink">{naira(order.amount_kobo)}</td>
+          <td className="pt-4 text-right text-base font-semibold text-ink">{naira(total)}</td>
         </tr>
       </tbody>
     </table>

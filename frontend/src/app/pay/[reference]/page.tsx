@@ -4,7 +4,8 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Lock } from "lucide-react";
 import DeliveryForm, { type DeliveryDraft, deliveryPayload, deliveryProblem, rememberDelivery, savedDelivery } from "@/components/pay/DeliveryForm";
-import { fetchOrder, Lines, naira, NotFound, Panel, type PublicOrder, Shop } from "@/components/pay/Order";
+import { type DeliveryLine, fetchOrder, Lines, naira, NotFound, Panel, type PublicOrder, Shop } from "@/components/pay/Order";
+import { deliveryFee } from "@/lib/delivery";
 
 // Site Blueprint: Checkout card. The customer checks the order, says delivery or pickup (and where),
 // gives an email, and pays on Paystack.
@@ -23,7 +24,7 @@ export default function CheckoutPage() {
   useEffect(() => {
     fetchOrder(`/pay/${reference}`).then(
       (order) => {
-        if (order) setDelivery(savedDelivery(order.offers_pickup));
+        if (order) setDelivery(savedDelivery(order.offers_pickup, order.delivery_pricing));
         setLoad(order ? { kind: "ready", order } : { kind: "missing" });
       },
       (err) => setLoad({ kind: "error", message: err.message }),
@@ -40,7 +41,7 @@ export default function CheckoutPage() {
     e.preventDefault();
     setError("");
     if (!delivery) return;
-    const problem = deliveryProblem(delivery);
+    const problem = deliveryProblem(delivery, load.kind === "ready" ? load.order.delivery_pricing : null);
     if (problem) return setError(problem);
     if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError("Enter a valid email address for your receipt.");
     rememberDelivery(delivery);
@@ -80,11 +81,19 @@ export default function CheckoutPage() {
     );
 
   const order = load.order;
+  const pricing = order.delivery_pricing;
+  // With fees set, the total follows the area being chosen; pickup has no fee.
+  let line: DeliveryLine | null | undefined;
+  if (pricing && delivery) {
+    if (delivery.fulfilment === "pickup") line = null;
+    else line = { area: null, fee_kobo: delivery.area ? deliveryFee(pricing, delivery.area, order.items_kobo) : null };
+  }
+  const total = line === undefined ? order.amount_kobo : order.items_kobo + (line?.fee_kobo ?? 0);
   return (
     <Panel>
       <Shop name={order.business_name} />
       <div className="mt-6">
-        <Lines order={order} />
+        <Lines order={order} delivery={line} />
       </div>
 
       {order.status === "expired" ? (
@@ -100,7 +109,12 @@ export default function CheckoutPage() {
                 setDelivery(d);
                 setError("");
               }}
-              offersPickup={order.offers_pickup} shopAddress={order.shop_address} shopName={order.business_name} />
+              offersPickup={order.offers_pickup}
+              shopAddress={order.shop_address}
+              shopName={order.business_name}
+              pricing={pricing}
+              itemsKobo={order.items_kobo}
+            />
           )}
           <label className="block text-sm font-medium text-ink">
             Email for your receipt
@@ -120,7 +134,7 @@ export default function CheckoutPage() {
           )}
           <button type="submit" disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-lg bg-coral px-5 py-3.5 text-base font-semibold text-white hover:bg-coral-hover disabled:opacity-60">
             <Lock className="h-4 w-4" aria-hidden />
-            {busy ? "Opening Paystack…" : `Pay ${naira(order.amount_kobo)}`}
+            {busy ? "Opening Paystack…" : `Pay ${naira(total)}`}
           </button>
           <p className="text-center text-xs text-slate">You&apos;ll pay on Paystack&apos;s secure page by card, bank transfer or USSD.</p>
         </form>
