@@ -111,6 +111,14 @@ async def confirm_payment(db: AsyncSession, payment: Payment, paid_amount_kobo: 
     except Exception:
         # The payment is recorded either way; a failed chat message must not undo it.
         logger.exception(f"Couldn't send the payment confirmation for {payment.paystack_reference}")
+    try:
+        from app.services.dispatch import offer_next  # dispatch builds on this module
+
+        await offer_next(db, payment)
+    except Exception:
+        # The worker offers waiting orders again shortly, so a failure here only delays it.
+        await db.rollback()
+        logger.exception(f"Couldn't offer order {payment.paystack_reference} to a rider")
     return True
 
 

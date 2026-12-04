@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
 
@@ -33,6 +33,10 @@ class Rider(Base):
     # Set by the rider in the bot. Being on a delivery is worked out from their orders, not stored.
     status = Column(String, nullable=False, default="offline", server_default="offline")
     status_changed_at = Column(DateTime(timezone=True), nullable=True)
+    # Dispatch (services/dispatch.py): whoever has waited longest since their last job is offered
+    # the next one; two offers in a row left unanswered set the rider offline.
+    last_job_at = Column(DateTime(timezone=True), nullable=True)
+    missed_offers = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     owner = relationship("User", back_populates="riders")

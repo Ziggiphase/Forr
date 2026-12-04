@@ -13,8 +13,10 @@ from app.api.deps import get_owned_business
 from app.database import get_db
 from app.models.business import Business
 from app.models.conversation import Conversation
+from app.models.delivery_offer import DeliveryOffer
 from app.models.payment import Payment
 from app.models.rider import Rider
+from app.services import dispatch
 from app.services.delivery import OWNER_STEPS, DeliveryError, change_delivery, collecting, delivery_summary
 from app.services.orders import display_status, fulfilment_details, like_term, order_code
 
@@ -48,6 +50,17 @@ async def list_orders(
         term = like_term(reference.strip())
         query = query.where(or_(Payment.reference.ilike(term, escape="\\"), Payment.paystack_reference.ilike(term, escape="\\")))
     rows = (await db.execute(query)).all()
+    # Orders offered to a rider who hasn't answered yet (automatic dispatch).
+    offered = {
+        payment_id: (name, expires_at)
+        for payment_id, name, expires_at in (
+            await db.execute(
+                select(DeliveryOffer.payment_id, Rider.name, DeliveryOffer.expires_at)
+                .join(Rider, Rider.id == DeliveryOffer.rider_id)
+                .where(DeliveryOffer.status == "pending", DeliveryOffer.payment_id.in_([p.id for p, _ in rows]))
+            )
+        ).all()
+    } if rows else {}
     return [
         {
             "id": str(p.id),
@@ -65,6 +78,9 @@ async def list_orders(
             "payout_kobo": p.amount - p.fee_kobo if p.fee_kobo is not None else None,
             **delivery_summary(p),
             **fulfilment_details(p, business, for_owner=True),
+            "offered_to": offered[p.id][0] if p.id in offered else None,
+            "offer_expires_at": offered[p.id][1].isoformat() if p.id in offered else None,
+            "awaiting_rider_since": p.awaiting_rider_since.isoformat() if p.awaiting_rider_since else None,
         }
         for p, customer_name in rows
     ]
@@ -95,6 +111,7 @@ async def update_delivery(
         if rider is None or rider.owner_id != business.owner_id:
             raise HTTPException(status_code=404, detail="Rider not found")
     try:
+        await dispatch.cancel_offers(db, payment)  # the owner decides: any offer waiting is withdrawn
         await change_delivery(db, payment, body.status, rider, by_owner=True)
     except DeliveryError as e:
         raise HTTPException(status_code=409, detail=str(e))

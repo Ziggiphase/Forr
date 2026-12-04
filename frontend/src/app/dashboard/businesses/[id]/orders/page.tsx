@@ -9,13 +9,14 @@ import DeliveryPanel from "@/components/app/orders/DeliveryPanel";
 import PayoutAccount from "@/components/app/orders/PayoutAccount";
 import { Badge, buttonClass, Card, EmptyState, ErrorState, LoadingCards, NotFoundState, PageHeader } from "@/components/app/ui";
 import { api } from "@/lib/api";
-import { type DeliveryInfo, deliveryLabel, type FulfilmentDetails, mapsLink, telLink } from "@/lib/delivery";
+import { type DeliveryInfo, deliveryLabel, type DispatchInfo, type FulfilmentDetails, mapsLink, telLink } from "@/lib/delivery";
 import { naira, paymentStatus } from "@/lib/format";
 import { businessPath } from "@/lib/site";
 import { useLoad } from "@/lib/useLoad";
 
 type Order = DeliveryInfo &
-  FulfilmentDetails & {
+  FulfilmentDetails &
+  DispatchInfo & {
   id: string;
   contact_phone: string | null;
   order_reference: string;
@@ -172,7 +173,7 @@ function Orders() {
                       </td>
                       <td className="px-4 py-3">
                         {o.status === "success" ? (
-                          <Badge tone={deliveryLabel(o.delivery_status, o.fulfilment).tone}>{deliveryLabel(o.delivery_status, o.fulfilment).label}</Badge>
+                          <Badge tone={orderDelivery(o).tone}>{orderDelivery(o).label}</Badge>
                         ) : (
                           <span className="text-slate">—</span>
                         )}
@@ -255,6 +256,7 @@ function Orders() {
                 orderId={shown.id}
                 info={shown}
                 fulfilment={shown.fulfilment}
+                dispatch={shown}
                 onChange={(info) => {
                   setOpen({ ...shown, ...info });
                   reload();
@@ -300,4 +302,11 @@ function Fulfilment({ order }: { order: Order }) {
       )}
     </section>
   );
+}
+
+/** The Delivery column: the step, or where automatic dispatch has got to. */
+function orderDelivery(o: Order) {
+  if (o.delivery_status === null && o.offered_to) return { label: `Offered to ${o.offered_to}`, tone: "muted" as const };
+  if (o.delivery_status === null && o.awaiting_rider_since) return { label: "Waiting for a rider", tone: "attention" as const };
+  return deliveryLabel(o.delivery_status, o.fulfilment);
 }

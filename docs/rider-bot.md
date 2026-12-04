@@ -14,6 +14,23 @@ log in to Forr: they chat with the bot.
 - Getting a new invite link stops the old one working. Riders who already joined stay.
 - `/cancel` stops a sign-up part-way.
 
+## Automatic dispatch (`services/dispatch.py`)
+With **Assign delivery orders automatically** on (Riders page; on by default):
+1. A delivery order is paid. The online rider who has waited longest since their last job gets it
+   in the bot: pickup and delivery address, landmark, map link, items, note, with **Accept** /
+   **Decline**. The customer's name and phone appear only after they accept.
+2. Decline, or no answer in 3 minutes: the next online rider gets it. Two unanswered offers in a
+   row set the rider offline (they're told). Going offline passes their offer on.
+3. Accept: the order is theirs and the customer gets the rider card. **Picked up** tells the
+   customer it's on the way; **Delivered** asks the customer to confirm, and frees the rider.
+4. Nobody available: the order waits, the owner gets one notification, and it goes to the first
+   rider who comes online or finishes a job. Orders wait up to 2 days, then only the owner can
+   assign them.
+- A rider gets one offer at a time and none while on a delivery, across all the shops they ride for.
+- The owner can always choose a rider on the Orders page; a waiting offer is then withdrawn.
+- Pickup orders, and orders from before checkout asked for delivery or pickup, aren't dispatched.
+- The worker checks every 20 seconds for offers that ran out and orders still waiting.
+
 ## Setting it up (live)
 1. In Telegram, open **@BotFather**, send `/newbot`, and pick a name ("Forr Riders") and a
    username ending in `bot`. Optional: `/setuserpic`, `/setdescription` ("Delivery jobs from

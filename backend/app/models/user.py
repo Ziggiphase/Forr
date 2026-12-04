@@ -29,6 +29,8 @@ class User(Base):
     # The code in this account's rider invite link (t.me/<rider bot>?start=<code>). Made when the
     # owner first opens it; replacing it stops the old link working.
     rider_invite_code = Column(String, nullable=True, unique=True)
+    # Offer paid delivery orders to available riders automatically (services/dispatch.py).
+    auto_dispatch = Column(Boolean, nullable=False, default=True, server_default="true")
 
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
