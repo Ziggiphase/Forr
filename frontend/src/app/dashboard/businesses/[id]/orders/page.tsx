@@ -225,6 +225,14 @@ function Orders() {
                       <td className="py-2 text-right text-ink">{naira(i.quantity * i.unit_price_kobo)}</td>
                     </tr>
                   ))}
+                  {shown.fulfilment === "delivery" && shown.delivery_fee_kobo !== null && (
+                    <tr>
+                      <td className="py-2 text-ink">
+                        Delivery{shown.delivery_area && <span className="text-slate"> · {shown.delivery_area}</span>}
+                      </td>
+                      <td className="py-2 text-right text-ink">{shown.delivery_fee_kobo === 0 ? "Free" : naira(shown.delivery_fee_kobo)}</td>
+                    </tr>
+                  )}
                   <tr>
                     <td className="py-2 font-semibold text-ink">Total</td>
                     <td className="py-2 text-right font-semibold text-ink">{naira(shown.amount_kobo)}</td>

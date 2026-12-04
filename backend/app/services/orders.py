@@ -68,6 +68,7 @@ def create_order(business_id, conversation_id, customer_identifier, amount_kobo:
         conversation_id=conversation_id,
         customer_identifier=customer_identifier,
         amount=amount_kobo,
+        items_kobo=amount_kobo,
         status="pending",
         reference=reference,
         # Replaced by each Paystack attempt's own reference when the customer starts paying.
@@ -234,6 +235,9 @@ def fulfilment_details(payment: Payment, business: Business | None, for_owner: b
         "delivery_landmark": payment.delivery_landmark,
         "delivery_note": payment.delivery_note,
         "pickup_address": business.address if business and payment.fulfilment == "pickup" else None,
+        # Empty when the business hadn't set delivery fees; 0 for pickup or free delivery.
+        "delivery_fee_kobo": payment.delivery_fee_kobo,
+        "delivery_area": payment.delivery_area,
     }
     if for_owner:
         details["contact_phone"] = payment.contact_phone

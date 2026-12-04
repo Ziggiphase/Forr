@@ -30,6 +30,11 @@ class Business(Base):
     bank_name = Column(String, nullable=True)
     bank_account_name = Column(String, nullable=True)
 
+    # Delivery fees by area (services/delivery_pricing.py):
+    # {"zones": [{"id", "name", "fee_kobo"}], "elsewhere_kobo": int|None, "free_over_kobo": int|None}.
+    # Empty means no fees are set, so checkout adds none.
+    delivery_pricing = Column(JSONB, nullable=True)
+
     agent_knowledge = Column(JSONB, nullable=False, default=dict)
     agent_tone = Column(String, nullable=True)
     # Business-wide Agent Mode switch: when False, every message goes to the owner.

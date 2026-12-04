@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -124,10 +125,31 @@ function AgentEditor({ business }: { business: AgentBusiness }) {
         <Card className="space-y-4 p-5">
           <h2 className="font-semibold text-ink">Business facts</h2>
           <p className="-mt-2 text-sm text-slate">Leave one blank and the agent hands those questions to you.</p>
-          <label className="block text-sm font-medium text-ink">
-            Delivery fees
-            <input value={config.delivery_fee} onChange={setField("delivery_fee")} className={inputClass} placeholder="e.g. ₦1,500 within Lagos, ₦3,000 elsewhere" />
-          </label>
+          {business.delivery_pricing ? (
+            <label className="block text-sm font-medium text-ink">
+              Delivery notes <span className="font-normal text-slate">(optional)</span>
+              <input value={config.delivery_fee} onChange={setField("delivery_fee")} className={inputClass} placeholder="e.g. Same-day delivery for orders before 2pm" />
+              <span className="mt-1 block text-xs font-normal text-slate">
+                Your agent quotes the fees from{" "}
+                <Link href={`/dashboard/businesses/${business.id}/settings`} className="font-medium text-coral hover:underline">
+                  Delivery fees in Settings
+                </Link>
+                .
+              </span>
+            </label>
+          ) : (
+            <label className="block text-sm font-medium text-ink">
+              Delivery fees
+              <input value={config.delivery_fee} onChange={setField("delivery_fee")} className={inputClass} placeholder="e.g. ₦1,500 within Lagos, ₦3,000 elsewhere" />
+              <span className="mt-1 block text-xs font-normal text-slate">
+                To add the fee to what customers pay at checkout, set{" "}
+                <Link href={`/dashboard/businesses/${business.id}/settings`} className="font-medium text-coral hover:underline">
+                  Delivery fees in Settings
+                </Link>
+                .
+              </span>
+            </label>
+          )}
           <label className="block text-sm font-medium text-ink">
             Returns
             <input value={config.return_policy} onChange={setField("return_policy")} className={inputClass} placeholder="e.g. Unused items can be exchanged within 7 days" />

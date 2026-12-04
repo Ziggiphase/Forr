@@ -23,6 +23,7 @@ class BusinessRead(BusinessBase):
     agent_knowledge: dict = Field(default_factory=dict)
     agent_tone: Optional[str] = None
     agent_enabled: bool = True
+    delivery_pricing: Optional[dict] = None
     created_at: datetime
     updated_at: datetime
 

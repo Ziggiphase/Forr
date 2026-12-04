@@ -12,6 +12,7 @@ from app.api.deps import get_current_user, get_owned_business
 from app.models.user import User
 from app.models.business import Business
 from app.config import settings
+from app.services.delivery_pricing import DeliveryPricing
 from app.core.encryption import decrypt_token, encrypt_token
 from app.services.channels import ChannelError, telegram_get_me, telegram_point_webhook, telegram_remove_webhook
 from app.schemas.business import BusinessCreate, BusinessRead, BusinessAgentConfigUpdate, BusinessAgentModeUpdate
@@ -38,6 +39,19 @@ async def update_agent_mode(
 ):
     """Business-wide Agent Mode switch. Off = the AI stops replying and new messages go to the owner."""
     business.agent_enabled = payload.agent_enabled
+    await db.commit()
+    await db.refresh(business)
+    return business
+
+@router.put("/{business_id}/delivery-pricing", response_model=BusinessRead)
+async def update_delivery_pricing(
+    payload: DeliveryPricing,
+    business: Business = Depends(get_owned_business),
+    db: AsyncSession = Depends(get_db)
+):
+    """Delivery fees by area. Checkout charges them and the agent quotes them; an empty list turns fees off."""
+    empty = not payload.zones and payload.elsewhere_kobo is None
+    business.delivery_pricing = None if empty else payload.model_dump()
     await db.commit()
     await db.refresh(business)
     return business
